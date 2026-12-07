@@ -1,0 +1,581 @@
+diff --git a/lib/connection.d.ts b/lib/connection.d.ts
+index 6d9f4b6205c482b0f340d5ee1eb48c3a7f329f10..749412a1130ca72a37b0f029d2c633fe9de4457b 100644
+--- a/lib/connection.d.ts
++++ b/lib/connection.d.ts
+@@ -273,6 +273,7 @@ export interface InternalConnectionOptions {
+     useUTC: boolean;
+     workstationId: undefined | string;
+     lowerCaseGuids: boolean;
++    exactValues: boolean;
+ }
+ interface KeyStoreProviderMap {
+     [key: string]: ColumnEncryptionAzureKeyVaultProvider;
+@@ -563,6 +564,13 @@ export interface ConnectionOptions {
+      * (default: `false`).
+      */
+     lowerCaseGuids?: boolean;
++    /**
++     * SQL Studio patch: return decimal/numeric/money/smallmoney as exact decimal strings (fraction digits = scale;
++     * 4 for money) and datetimeoffset as 'YYYY-MM-DD HH:MM:SS[.fffffff] +hh:mm' with the stored offset.
++     *
++     * (default: `false`).
++     */
++    exactValues?: boolean;
+     /**
+      * The maximum number of connection retries for transient errors.
+      *
+diff --git a/lib/connection.js b/lib/connection.js
+index 5b31d5e3b88b849da21a7790efa9bb062423a25d..94e4ee2b5a18d8a5003e14490086e8cdacfdf16c 100644
+--- a/lib/connection.js
++++ b/lib/connection.js
+@@ -522,7 +522,9 @@ class Connection extends _events.EventEmitter {
+         useColumnNames: false,
+         useUTC: true,
+         workstationId: undefined,
+-        lowerCaseGuids: false
++        lowerCaseGuids: false,
++        // SQL Studio patch: exact decimal/money strings and datetimeoffset with offset (lib/exact-values.js).
++        exactValues: false
+       }
+     };
+     if (config.options) {
+@@ -842,6 +844,12 @@ class Connection extends _events.EventEmitter {
+         }
+         this.config.options.lowerCaseGuids = config.options.lowerCaseGuids;
+       }
++      if (config.options.exactValues !== undefined) {
++        if (typeof config.options.exactValues !== 'boolean') {
++          throw new TypeError('The "config.options.exactValues" property must be of type boolean.');
++        }
++        this.config.options.exactValues = config.options.exactValues;
++      }
+     }
+     this.secureContextOptions = this.config.options.cryptoCredentialsDetails;
+     if (this.secureContextOptions.secureOptions === undefined) {
+diff --git a/lib/exact-values.d.ts b/lib/exact-values.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f2ca57e72fe4557f53716904c91edd3a62cd8c1
+--- /dev/null
++++ b/lib/exact-values.d.ts
+@@ -0,0 +1,13 @@
++import { Result } from './token/helpers';
++export declare function formatScaled(negative: boolean, magnitude: bigint, scale: number): string;
++export declare function formatDateTimeOffset(days: number, ticks: number, offsetMinutes: number, scale: number): string;
++export declare function readExactNumeric(buf: Buffer, offset: number, dataLength: number, scale: number): Result<string>;
++export declare function readExactMoney(buf: Buffer, offset: number): Result<string>;
++export declare function readExactSmallMoney(buf: Buffer, offset: number): Result<string>;
++export declare function readExactDateTimeOffset(buf: Buffer, offset: number, dataLength: number, scale: number): Result<string>;
++export declare function shortestReal(value: number): number;
++export declare function readExactVariantReal(buf: Buffer, offset: number): Result<number>;
++export declare function readExactVariantDate(buf: Buffer, offset: number): Result<string>;
++export declare function readExactVariantTime(buf: Buffer, offset: number, dataLength: number, scale: number): Result<string>;
++export declare function readExactVariantDateTime2(buf: Buffer, offset: number, dataLength: number, scale: number): Result<string>;
++export declare function readExactVariantSmallDateTime(buf: Buffer, offset: number): Result<string>;
+diff --git a/lib/exact-values.js b/lib/exact-values.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..2de236cd8b0f5bededb5a8210fe933a6a5b79ad1
+--- /dev/null
++++ b/lib/exact-values.js
+@@ -0,0 +1,255 @@
++"use strict";
++
++// SQL Studio patch (patches/tedious@20.4.3.patch, see the app's docs/decisions/0009-numeric-precision.md).
++// Exact decoders used by value-parser.js only when the connection option `exactValues: true` is set:
++// - decimal/numeric -> decimal string with exactly `scale` fraction digits ('1.5000', '-0.0000000001')
++// - money/smallmoney -> decimal string with 4 fraction digits ('922337203685477.5807')
++// - datetimeoffset -> 'YYYY-MM-DD HH:MM:SS[.fffffff] +hh:mm' in the stored offset's local time
++// - inside sql_variant only (columns carry metadata the app formats itself): date -> 'YYYY-MM-DD',
++//   time(n) -> 'HH:MM:SS[.f{n}]', datetime2(n) -> 'YYYY-MM-DD HH:MM:SS[.f{n}]', smalldatetime ->
++//   'YYYY-MM-DD HH:MM:SS', real -> shortest number that round-trips through float32 (0.1, not 0.10000000149011612)
++// Bounds are checked with the token helpers so NotEnoughDataError still drives the streaming parser.
++Object.defineProperty(exports, "__esModule", {
++  value: true
++});
++exports.formatScaled = formatScaled;
++exports.formatDateTimeOffset = formatDateTimeOffset;
++exports.readExactNumeric = readExactNumeric;
++exports.readExactMoney = readExactMoney;
++exports.readExactSmallMoney = readExactSmallMoney;
++exports.readExactDateTimeOffset = readExactDateTimeOffset;
++exports.shortestReal = shortestReal;
++exports.readExactVariantReal = readExactVariantReal;
++exports.readExactVariantDate = readExactVariantDate;
++exports.readExactVariantTime = readExactVariantTime;
++exports.readExactVariantDateTime2 = readExactVariantDateTime2;
++exports.readExactVariantSmallDateTime = readExactVariantSmallDateTime;
++var _helpers = require("./token/helpers");
++const TICKS_PER_SECOND = 10000000; // 100 ns units
++const TICKS_PER_DAY = 86400 * TICKS_PER_SECOND;
++const TICKS_PER_MINUTE = 60 * TICKS_PER_SECOND;
++const MONEY_SCALE = 4;
++const DAYS_TO_1900 = 693595; // 0001-01-01 -> 1900-01-01
++
++/** Decimal text of `magnitude / 10^scale` (magnitude: non-negative bigint), keeping trailing zeros. */
++function formatScaled(negative, magnitude, scale) {
++  let text = magnitude.toString();
++  if (scale > 0) {
++    text = text.padStart(scale + 1, '0');
++    text = `${text.slice(0, text.length - scale)}.${text.slice(text.length - scale)}`;
++  }
++  return negative && magnitude !== 0n ? `-${text}` : text;
++}
++
++/** TDS decimal/numeric: sign byte (1 = positive) + 4/8/12/16-byte unsigned little-endian magnitude. */
++function readExactNumeric(buf, offset, dataLength, scale) {
++  let sign;
++  ({
++    offset,
++    value: sign
++  } = (0, _helpers.readUInt8)(buf, offset));
++  const byteLength = dataLength - 1;
++  if (byteLength !== 4 && byteLength !== 8 && byteLength !== 12 && byteLength !== 16) {
++    throw new Error(`Unsupported numeric dataLength ${dataLength}`);
++  }
++  if (buf.length < offset + byteLength) {
++    throw new _helpers.NotEnoughDataError(offset + byteLength);
++  }
++  let magnitude = 0n;
++  for (let i = byteLength - 4; i >= 0; i -= 4) {
++    magnitude = magnitude << 32n | BigInt(buf.readUInt32LE(offset + i));
++  }
++  return new _helpers.Result(formatScaled(sign !== 1, magnitude, scale), offset + byteLength);
++}
++
++/** TDS money: signed 64-bit count of 1/10000 units, sent as high int32 then low uint32. */
++function readExactMoney(buf, offset) {
++  let high;
++  ({
++    offset,
++    value: high
++  } = (0, _helpers.readInt32LE)(buf, offset));
++  let low;
++  ({
++    offset,
++    value: low
++  } = (0, _helpers.readUInt32LE)(buf, offset));
++  const value = BigInt(high) * 0x100000000n + BigInt(low);
++  return new _helpers.Result(formatScaled(value < 0n, value < 0n ? -value : value, MONEY_SCALE), offset);
++}
++
++/** TDS smallmoney: signed 32-bit count of 1/10000 units. */
++function readExactSmallMoney(buf, offset) {
++  let value;
++  ({
++    offset,
++    value
++  } = (0, _helpers.readInt32LE)(buf, offset));
++  const big = BigInt(value);
++  return new _helpers.Result(formatScaled(big < 0n, big < 0n ? -big : big, MONEY_SCALE), offset);
++}
++const pad = (n, width) => String(n).padStart(width, '0');
++
++/** Proleptic Gregorian [year, month, day] for a day number counted from 0001-01-01 (H. Hinnant's civil_from_days). */
++function civilFromDays(days) {
++  const z = days + 306; // shift the epoch to 0000-03-01
++  const era = Math.floor(z / 146097);
++  const doe = z - era * 146097;
++  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
++  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
++  const mp = Math.floor((5 * doy + 2) / 153);
++  const day = doy - Math.floor((153 * mp + 2) / 5) + 1;
++  const month = mp < 10 ? mp + 3 : mp - 9;
++  return [yoe + era * 400 + (month <= 2 ? 1 : 0), month, day];
++}
++
++/** 'YYYY-MM-DD' for a day number counted from 0001-01-01. */
++function formatDays(days) {
++  const [year, month, day] = civilFromDays(days);
++  return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`;
++}
++
++/** 'HH:MM:SS[.f{scale}]' for `ticks` (100 ns) since midnight. */
++function formatTicks(ticks, scale) {
++  const seconds = Math.floor(ticks / TICKS_PER_SECOND);
++  const fraction = scale > 0 ? `.${pad(ticks % TICKS_PER_SECOND, 7).slice(0, Math.min(scale, 7))}` : '';
++  return `${pad(Math.floor(seconds / 3600), 2)}:${pad(Math.floor(seconds / 60) % 60, 2)}:${pad(seconds % 60, 2)}${fraction}`;
++}
++
++/**
++ * Formats a datetimeoffset from its TDS parts: UTC `days` since 0001-01-01, UTC `ticks` (100 ns)
++ * since midnight and the stored `offsetMinutes`. The text shows the local wall-clock time.
++ */
++function formatDateTimeOffset(days, ticks, offsetMinutes, scale) {
++  let localTicks = ticks + offsetMinutes * TICKS_PER_MINUTE;
++  let localDays = days;
++  while (localTicks < 0) {
++    localTicks += TICKS_PER_DAY;
++    localDays -= 1;
++  }
++  while (localTicks >= TICKS_PER_DAY) {
++    localTicks -= TICKS_PER_DAY;
++    localDays += 1;
++  }
++  const offsetAbs = Math.abs(offsetMinutes);
++  const offsetText = `${offsetMinutes < 0 ? '-' : '+'}${pad(Math.floor(offsetAbs / 60), 2)}:${pad(offsetAbs % 60, 2)}`;
++  return `${formatDays(localDays)} ${formatTicks(localTicks, scale)} ${offsetText}`;
++}
++
++/** TDS time value: 3-5 bytes in units of 10^-scale s, returned as 100 ns ticks. */
++function readTicks(buf, offset, byteLength, scale) {
++  let time;
++  switch (byteLength) {
++    case 3:
++      ({
++        offset,
++        value: time
++      } = (0, _helpers.readUInt24LE)(buf, offset));
++      break;
++    case 4:
++      ({
++        offset,
++        value: time
++      } = (0, _helpers.readUInt32LE)(buf, offset));
++      break;
++    case 5:
++      ({
++        offset,
++        value: time
++      } = (0, _helpers.readUInt40LE)(buf, offset));
++      break;
++    default:
++      throw new Error(`Unsupported time dataLength ${byteLength}`);
++  }
++  for (let i = scale; i < 7; i++) {
++    time *= 10;
++  }
++  return new _helpers.Result(time, offset);
++}
++
++/** TDS datetimeoffset: time (3-5 bytes, units of 10^-scale s) + date (3 bytes) + offset in minutes (int16). */
++function readExactDateTimeOffset(buf, offset, dataLength, scale) {
++  if (dataLength - 5 < 3 || dataLength - 5 > 5) throw new Error(`Unsupported datetimeoffset dataLength ${dataLength}`);
++  let time;
++  ({
++    offset,
++    value: time
++  } = readTicks(buf, offset, dataLength - 5, scale));
++  let days;
++  ({
++    offset,
++    value: days
++  } = (0, _helpers.readUInt24LE)(buf, offset));
++  let offsetMinutes;
++  ({
++    offset,
++    value: offsetMinutes
++  } = (0, _helpers.readInt16LE)(buf, offset));
++  return new _helpers.Result(formatDateTimeOffset(days, time, offsetMinutes, scale), offset);
++}
++
++/** float32 as the shortest decimal that reads back as the same float32 (what SSMS shows). */
++function shortestReal(value) {
++  if (!Number.isFinite(value) || value === 0) return value;
++  for (let p = 1; p <= 9; p++) {
++    const candidate = Number(value.toPrecision(p));
++    if (Math.fround(candidate) === value) return candidate;
++  }
++  return value;
++}
++function readExactVariantReal(buf, offset) {
++  let value;
++  ({
++    offset,
++    value
++  } = (0, _helpers.readFloatLE)(buf, offset));
++  return new _helpers.Result(shortestReal(value), offset);
++}
++
++/** TDS date: 3-byte day number from 0001-01-01. */
++function readExactVariantDate(buf, offset) {
++  let days;
++  ({
++    offset,
++    value: days
++  } = (0, _helpers.readUInt24LE)(buf, offset));
++  return new _helpers.Result(formatDays(days), offset);
++}
++function readExactVariantTime(buf, offset, dataLength, scale) {
++  let ticks;
++  ({
++    offset,
++    value: ticks
++  } = readTicks(buf, offset, dataLength, scale));
++  return new _helpers.Result(formatTicks(ticks, scale), offset);
++}
++
++/** TDS datetime2: time (3-5 bytes) + date (3 bytes). */
++function readExactVariantDateTime2(buf, offset, dataLength, scale) {
++  let ticks;
++  ({
++    offset,
++    value: ticks
++  } = readTicks(buf, offset, dataLength - 3, scale));
++  let days;
++  ({
++    offset,
++    value: days
++  } = (0, _helpers.readUInt24LE)(buf, offset));
++  return new _helpers.Result(`${formatDays(days)} ${formatTicks(ticks, scale)}`, offset);
++}
++
++/** TDS smalldatetime: uint16 days from 1900-01-01 + uint16 minutes since midnight. */
++function readExactVariantSmallDateTime(buf, offset) {
++  let days;
++  ({
++    offset,
++    value: days
++  } = (0, _helpers.readUInt16LE)(buf, offset));
++  let minutes;
++  ({
++    offset,
++    value: minutes
++  } = (0, _helpers.readUInt16LE)(buf, offset));
++  return new _helpers.Result(`${formatDays(DAYS_TO_1900 + days)} ${formatTicks(minutes * TICKS_PER_MINUTE, 0)}`, offset);
++}
+diff --git a/lib/request.d.ts b/lib/request.d.ts
+index ef57522531e5383afe1710c5d8efcbcb7df55e70..50517f5b61c1b852f9bcccc06db3053df40f5fae 100644
+--- a/lib/request.d.ts
++++ b/lib/request.d.ts
+@@ -188,7 +188,7 @@ declare class Request extends EventEmitter {
+      *   Rows as a result of executing the SQL statement.
+      *   Will only be available if Connection's {@link ConnectionOptions.rowCollectionOnDone} is `true`.
+      */
+-    (rowCount: number | undefined, more: boolean, rst?: any[]) => void): this;
++    (rowCount: number | undefined, more: boolean, rst?: any[], curCmd?: number) => void): this;
+     /**
+      * `request.on('doneInProc', function (rowCount, more, rows) { });`
+      *
+@@ -209,7 +209,7 @@ declare class Request extends EventEmitter {
+      *   Rows as a result of executing the SQL statement.
+      *   Will only be available if Connection's {@link ConnectionOptions.rowCollectionOnDone} is `true`.
+      */
+-    (rowCount: number | undefined, more: boolean, rst?: any[]) => void): this;
++    (rowCount: number | undefined, more: boolean, rst?: any[], curCmd?: number) => void): this;
+     /**
+      * Indicates the completion status of a stored procedure. This is also generated for stored procedures
+      * executed through SQL statements.\
+@@ -227,7 +227,7 @@ declare class Request extends EventEmitter {
+      *   Rows as a result of executing the SQL statement.
+      *   Will only be available if Connection's {@link ConnectionOptions.rowCollectionOnDone} is `true`.
+      */
+-    (rowCount: number | undefined, more: boolean, procReturnStatusValue: number, rst?: any[]) => void): this;
++    (rowCount: number | undefined, more: boolean, procReturnStatusValue: number, rst?: any[], curCmd?: number) => void): this;
+     /**
+      * A value for an output parameter (that was added to the request with {@link addOutputParameter}).
+      * See also `Using Parameters`.
+@@ -302,15 +302,15 @@ declare class Request extends EventEmitter {
+     /**
+      * @private
+      */
+-    emit(event: 'done', rowCount: number | undefined, more: boolean, rst?: any[]): boolean;
++    emit(event: 'done', rowCount: number | undefined, more: boolean, rst?: any[], curCmd?: number): boolean;
+     /**
+      * @private
+      */
+-    emit(event: 'doneInProc', rowCount: number | undefined, more: boolean, rst?: any[]): boolean;
++    emit(event: 'doneInProc', rowCount: number | undefined, more: boolean, rst?: any[], curCmd?: number): boolean;
+     /**
+      * @private
+      */
+-    emit(event: 'doneProc', rowCount: number | undefined, more: boolean, procReturnStatusValue: number, rst?: any[]): boolean;
++    emit(event: 'doneProc', rowCount: number | undefined, more: boolean, procReturnStatusValue: number, rst?: any[], curCmd?: number): boolean;
+     /**
+      * @private
+      */
+diff --git a/lib/token/handler.js b/lib/token/handler.js
+index 7fe50fa8dc89ba95f25b14fb35eb765976e73eb5..06f0c93f9cb9c5d58f976f661a5645b7c66fa558 100644
+--- a/lib/token/handler.js
++++ b/lib/token/handler.js
+@@ -424,7 +424,7 @@ class RequestTokenHandler extends TokenHandler {
+         // check if the DONE_ERROR flags was set, but an ERROR token was not sent.
+         this.request.error = new _errors.RequestError('An unknown error has occurred.', 'UNKNOWN');
+       }
+-      this.request.emit('doneProc', token.rowCount, token.more, this.connection.procReturnStatusValue, this.request.rst);
++      this.request.emit('doneProc', token.rowCount, token.more, this.connection.procReturnStatusValue, this.request.rst, token.curCmd);
+       this.connection.procReturnStatusValue = undefined;
+       if (token.rowCount !== undefined) {
+         this.request.rowCount += token.rowCount;
+@@ -436,7 +436,7 @@ class RequestTokenHandler extends TokenHandler {
+   }
+   onDoneInProc(token) {
+     if (!this.request.canceled) {
+-      this.request.emit('doneInProc', token.rowCount, token.more, this.request.rst);
++      this.request.emit('doneInProc', token.rowCount, token.more, this.request.rst, token.curCmd);
+       if (token.rowCount !== undefined) {
+         this.request.rowCount += token.rowCount;
+       }
+@@ -451,7 +451,7 @@ class RequestTokenHandler extends TokenHandler {
+         // check if the DONE_ERROR flags was set, but an ERROR token was not sent.
+         this.request.error = new _errors.RequestError('An unknown error has occurred.', 'UNKNOWN');
+       }
+-      this.request.emit('done', token.rowCount, token.more, this.request.rst);
++      this.request.emit('done', token.rowCount, token.more, this.request.rst, token.curCmd);
+       if (token.rowCount !== undefined) {
+         this.request.rowCount += token.rowCount;
+       }
+diff --git a/lib/token/stream-parser.d.ts b/lib/token/stream-parser.d.ts
+index 1ca9388d2433aa918fa50e4fa19dc05ecc3276fb..0adb136ebb882719099046e67909fc2aa8a64b84 100644
+--- a/lib/token/stream-parser.d.ts
++++ b/lib/token/stream-parser.d.ts
+@@ -2,7 +2,7 @@ import { type InternalConnectionOptions } from '../connection';
+ import { type Token } from './token';
+ import { type ColumnMetadata } from './colmetadata-token-parser';
+ import { type Result } from './helpers';
+-export type ParserOptions = Pick<InternalConnectionOptions, 'useUTC' | 'lowerCaseGuids' | 'tdsVersion' | 'useColumnNames' | 'columnNameReplacer' | 'camelCaseColumns'>;
++export type ParserOptions = Pick<InternalConnectionOptions, 'useUTC' | 'lowerCaseGuids' | 'exactValues' | 'tdsVersion' | 'useColumnNames' | 'columnNameReplacer' | 'camelCaseColumns'>;
+ /**
+  * Parses a token that is short enough to simply be parsed again from its
+  * start if it is not fully available yet.
+diff --git a/lib/value-parser.js b/lib/value-parser.js
+index 9cfae8cae1cea9602f0e4b81b1ece9b22d228776..f2d893973e4f0ac63c04c73bcaf021ed9bd11e0a 100644
+--- a/lib/value-parser.js
++++ b/lib/value-parser.js
+@@ -11,6 +11,7 @@ var _dataType = require("./data-type");
+ var _iconvLite = _interopRequireDefault(require("iconv-lite"));
+ var _guidParser = require("./guid-parser");
+ var _helpers = require("./token/helpers");
++var _exactValues = require("./exact-values"); // SQL Studio patch: opt-in exact values (options.exactValues)
+ function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e }; }
+ const NULL = (1 << 16) - 1;
+ const MAX = (1 << 16) - 1;
+@@ -42,7 +43,8 @@ function readReal(buf, offset) {
+ function readFloat(buf, offset) {
+   return (0, _helpers.readDoubleLE)(buf, offset);
+ }
+-function readSmallMoney(buf, offset) {
++function readSmallMoney(buf, offset, options) {
++  if (options?.exactValues) return (0, _exactValues.readExactSmallMoney)(buf, offset);
+   let value;
+   ({
+     offset,
+@@ -50,7 +52,8 @@ function readSmallMoney(buf, offset) {
+   } = (0, _helpers.readInt32LE)(buf, offset));
+   return new _helpers.Result(value / MONEY_DIVISOR, offset);
+ }
+-function readMoney(buf, offset) {
++function readMoney(buf, offset, options) {
++  if (options?.exactValues) return (0, _exactValues.readExactMoney)(buf, offset);
+   let high;
+   ({
+     offset,
+@@ -142,10 +145,10 @@ function readValue(buf, offset, metadata, options) {
+       }
+     case 'SmallMoney':
+       {
+-        return readSmallMoney(buf, offset);
++        return readSmallMoney(buf, offset, options);
+       }
+     case 'Money':
+-      return readMoney(buf, offset);
++      return readMoney(buf, offset, options);
+     case 'MoneyN':
+       {
+         let dataLength;
+@@ -157,9 +160,9 @@ function readValue(buf, offset, metadata, options) {
+           case 0:
+             return new _helpers.Result(null, offset);
+           case 4:
+-            return readSmallMoney(buf, offset);
++            return readSmallMoney(buf, offset, options);
+           case 8:
+-            return readMoney(buf, offset);
++            return readMoney(buf, offset, options);
+           default:
+             throw new Error('Unsupported dataLength ' + dataLength + ' for MoneyN');
+         }
+@@ -377,7 +380,7 @@ function readValue(buf, offset, metadata, options) {
+         if (dataLength === 0) {
+           return new _helpers.Result(null, offset);
+         }
+-        return readDateTimeOffset(buf, offset, dataLength, metadata.scale);
++        return readDateTimeOffset(buf, offset, dataLength, metadata.scale, options);
+       }
+     case 'NumericN':
+     case 'DecimalN':
+@@ -390,7 +393,7 @@ function readValue(buf, offset, metadata, options) {
+         if (dataLength === 0) {
+           return new _helpers.Result(null, offset);
+         }
+-        return readNumeric(buf, offset, dataLength, metadata.precision, metadata.scale);
++        return readNumeric(buf, offset, dataLength, metadata.precision, metadata.scale, options);
+       }
+     case 'UniqueIdentifier':
+       {
+@@ -452,7 +455,8 @@ function readUniqueIdentifier(buf, offset, options) {
+   } = readBinary(buf, offset, 0x10));
+   return new _helpers.Result(options.lowerCaseGuids ? (0, _guidParser.bufferToLowerCaseGuid)(data) : (0, _guidParser.bufferToUpperCaseGuid)(data), offset);
+ }
+-function readNumeric(buf, offset, dataLength, _precision, scale) {
++function readNumeric(buf, offset, dataLength, _precision, scale, options) {
++  if (options?.exactValues) return (0, _exactValues.readExactNumeric)(buf, offset, dataLength, scale);
+   let sign;
+   ({
+     offset,
+@@ -512,18 +516,21 @@ function readVariant(buf, offset, options, dataLength) {
+     case 'BigInt':
+       return readBigInt(buf, offset);
+     case 'SmallDateTime':
++      if (options.exactValues) return (0, _exactValues.readExactVariantSmallDateTime)(buf, offset);
+       return readSmallDateTime(buf, offset, options.useUTC);
+     case 'DateTime':
+       return readDateTime(buf, offset, options.useUTC);
+     case 'Real':
++      if (options.exactValues) return (0, _exactValues.readExactVariantReal)(buf, offset);
+       return readReal(buf, offset);
+     case 'Float':
+       return readFloat(buf, offset);
+     case 'SmallMoney':
+-      return readSmallMoney(buf, offset);
++      return readSmallMoney(buf, offset, options);
+     case 'Money':
+-      return readMoney(buf, offset);
++      return readMoney(buf, offset, options);
+     case 'Date':
++      if (options.exactValues) return (0, _exactValues.readExactVariantDate)(buf, offset);
+       return readDate(buf, offset, options.useUTC);
+     case 'Time':
+       {
+@@ -532,6 +539,7 @@ function readVariant(buf, offset, options, dataLength) {
+           value: scale,
+           offset
+         } = (0, _helpers.readUInt8)(buf, offset));
++        if (options.exactValues) return (0, _exactValues.readExactVariantTime)(buf, offset, dataLength, scale);
+         return readTime(buf, offset, dataLength, scale, options.useUTC);
+       }
+     case 'DateTime2':
+@@ -541,6 +549,7 @@ function readVariant(buf, offset, options, dataLength) {
+           value: scale,
+           offset
+         } = (0, _helpers.readUInt8)(buf, offset));
++        if (options.exactValues) return (0, _exactValues.readExactVariantDateTime2)(buf, offset, dataLength, scale);
+         return readDateTime2(buf, offset, dataLength, scale, options.useUTC);
+       }
+     case 'DateTimeOffset':
+@@ -550,7 +559,7 @@ function readVariant(buf, offset, options, dataLength) {
+           value: scale,
+           offset
+         } = (0, _helpers.readUInt8)(buf, offset));
+-        return readDateTimeOffset(buf, offset, dataLength, scale);
++        return readDateTimeOffset(buf, offset, dataLength, scale, options);
+       }
+     case 'VarBinary':
+     case 'Binary':
+@@ -574,7 +583,7 @@ function readVariant(buf, offset, options, dataLength) {
+           value: scale,
+           offset
+         } = (0, _helpers.readUInt8)(buf, offset));
+-        return readNumeric(buf, offset, dataLength, precision, scale);
++        return readNumeric(buf, offset, dataLength, precision, scale, options);
+       }
+     case 'VarChar':
+     case 'Char':
+@@ -848,7 +857,8 @@ function readDateTime2(buf, offset, dataLength, scale, useUTC) {
+   });
+   return new _helpers.Result(date, offset);
+ }
+-function readDateTimeOffset(buf, offset, dataLength, scale) {
++function readDateTimeOffset(buf, offset, dataLength, scale, options) {
++  if (options?.exactValues) return (0, _exactValues.readExactDateTimeOffset)(buf, offset, dataLength, scale);
+   let time;
+   ({
+     offset,

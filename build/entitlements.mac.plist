@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <!--
+    Hardened-runtime exceptions SQL Studio needs (docs/decisions/0006-packaging.md). V8 needs JIT and writable
+    executable memory. disable-library-validation is required only because the build is ad-hoc signed: without a
+    Team ID, dyld refuses to map the separately signed Electron Framework ("different Team IDs"). Drop it once the
+    app is signed with a Developer ID. Never add com.apple.security.cs.allow-dyld-environment-variables: the hardened
+    runtime ignoring DYLD_INSERT_LIBRARIES is what stops code injection into the process that decrypts saved passwords.
+  -->
+  <dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+  </dict>
+</plist>

@@ -1,0 +1,159 @@
+/*
+ * SQL Studio design tokens. The ONLY place raw colors live.
+ * Components use the semantic Tailwind classes mapped in globals.css (bg-surface, text-secondary,
+ * border-default, ...) or var(--token) directly. Never hardcode hex values in components.
+ *
+ * Theme selection: <html data-theme="dark|light">. Without the attribute (first paint) the
+ * system preference is used; the main process sets nativeTheme.themeSource from settings, so
+ * prefers-color-scheme already reflects the user's choice.
+ */
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* surfaces */
+  --bg-app: #141619;
+  --bg-sidebar: #1a1c20;
+  --bg-raised: #202329;
+  --bg-hover: #262a31;
+  --bg-pressed: #2c3139;
+  --bg-selected: rgb(121 171 235 / 0.16);
+  --bg-selected-strong: rgb(121 171 235 / 0.26);
+  --bg-overlay: rgb(5 6 8 / 0.55);
+  --bg-input: #17191d;
+
+  /* borders */
+  --border-default: #30343c;
+  --border-subtle: #25282e;
+  --border-strong: #3d424c;
+
+  /*
+   * text. primary/secondary/tertiary carry information: >= 4.5:1 on app, sidebar, raised, hover and
+   * selected rows. faint (>= 3:1) is for decorative glyphs only; disabled is exempt.
+   * tests/lint/tokens-contrast.test.ts enforces this.
+   */
+  --text-primary: #e4e7eb;
+  --text-secondary: #a6acb6;
+  --text-tertiary: #959ba5;
+  --text-faint: #757c89;
+  --text-disabled: #4f5560;
+
+  /* intent */
+  --accent: #79abeb;
+  --accent-hover: #8db8ef;
+  --accent-fg: #0d1117;
+  --accent-soft: rgb(121 171 235 / 0.14);
+  --success: #65c899;
+  --warning: #e4b464;
+  --error: #ef7777;
+  --error-soft: rgb(239 119 119 / 0.14);
+  --focus-ring: #79abeb;
+
+  /* environments (the context rail) */
+  --env-local: #929aa6;
+  --env-development: #65c899;
+  --env-staging: #e4b464;
+  --env-production: #ef7777;
+  --env-custom: #929aa6;
+
+  /* editor syntax (Monaco themes are derived from these at runtime) */
+  --syntax-keyword: #79abeb;
+  --syntax-predefined: #c3a6f0;
+  --syntax-string: #9fcb85;
+  --syntax-number: #e3a96b;
+  --syntax-comment: #7f8591;
+  --syntax-operator: #a3abb7;
+  --syntax-delimiter: #929aa6;
+  --editor-line-highlight: #1a1c20;
+  --editor-selection: rgb(121 171 235 / 0.28);
+
+  /* elevation */
+  --menu-shadow: 0 0 0 1px rgb(0 0 0 / 0.35), 0 8px 24px rgb(0 0 0 / 0.45);
+  --dialog-shadow: 0 0 0 1px rgb(0 0 0 / 0.4), 0 20px 48px rgb(0 0 0 / 0.55);
+  --scrollbar-thumb: rgb(146 154 166 / 0.28);
+  --scrollbar-thumb-hover: rgb(146 154 166 / 0.45);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-app: #f7f8fa;
+  --bg-sidebar: #eff1f4;
+  --bg-raised: #ffffff;
+  --bg-hover: #e6e9ee;
+  --bg-pressed: #dde1e7;
+  --bg-selected: rgb(47 107 194 / 0.12);
+  --bg-selected-strong: rgb(47 107 194 / 0.2);
+  --bg-overlay: rgb(28 32 39 / 0.28);
+  --bg-input: #ffffff;
+
+  --border-default: #d8dce2;
+  --border-subtle: #e3e6eb;
+  --border-strong: #c5cad2;
+
+  --text-primary: #1c2027;
+  --text-secondary: #4f5661;
+  --text-tertiary: #5f646b;
+  --text-faint: #797f89;
+  --text-disabled: #b3b8c0;
+
+  --accent: #2d67ba;
+  --accent-hover: #2860b0;
+  --accent-fg: #ffffff;
+  --accent-soft: rgb(45 103 186 / 0.1);
+  --success: #1c764c;
+  --warning: #8f5d07;
+  --error: #ba3a3a;
+  --error-soft: rgb(186 58 58 / 0.1);
+  --focus-ring: #2d67ba;
+
+  --env-local: #8a919c;
+  --env-development: #1f8556;
+  --env-staging: #9a6408;
+  --env-production: #c43d3d;
+  --env-custom: #8a919c;
+
+  --syntax-keyword: #2f5fb3;
+  --syntax-predefined: #7a4bc2;
+  --syntax-string: #3b7a2a;
+  --syntax-number: #a35b12;
+  --syntax-comment: #686d75;
+  --syntax-operator: #5d6572;
+  --syntax-delimiter: #5d6572;
+  --editor-line-highlight: #eff1f4;
+  --editor-selection: rgb(47 107 194 / 0.18);
+
+  --menu-shadow: 0 0 0 1px rgb(28 32 39 / 0.1), 0 8px 24px rgb(28 32 39 / 0.14);
+  --dialog-shadow: 0 0 0 1px rgb(28 32 39 / 0.1), 0 20px 48px rgb(28 32 39 / 0.2);
+  --scrollbar-thumb: rgb(93 101 114 / 0.28);
+  --scrollbar-thumb-hover: rgb(93 101 114 / 0.45);
+}
+
+/* First paint before React sets data-theme: follow the (main-process-controlled) system scheme. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --bg-app: #f7f8fa;
+    --bg-sidebar: #eff1f4;
+    --text-primary: #1c2027;
+  }
+}
+
+:root {
+  --ui-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', system-ui, sans-serif;
+  --mono-font: ui-monospace, 'SF Mono', 'JetBrains Mono Variable', Menlo, monospace;
+
+  --titlebar-height: 38px;
+  --tabstrip-height: 32px;
+  --toolbar-height: 32px;
+  --statusbar-height: 22px;
+  --control-height: 24px;
+  --traffic-light-inset: 78px;
+
+  --control-radius: 4px;
+  --menu-radius: 6px;
+
+  --duration-fast: 80ms;
+  --duration-base: 120ms;
+}

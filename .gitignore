@@ -1,0 +1,14 @@
+.env.test.local
+.env*.local
+node_modules/
+out/
+dist/
+release/
+.DS_Store
+artifacts/verification/tmp/
+test-results/
+playwright-report/
+coverage/
+
+# Local test output (screenshots, videos, logs with machine paths). Curated screenshots live in screenshots/.
+artifacts/

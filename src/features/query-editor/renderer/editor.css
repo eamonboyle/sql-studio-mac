@@ -1,0 +1,21 @@
+/* Decorations Monaco renders by class name. Token colours only. */
+.monaco-editor .sqlstudio-line-flash {
+  background: var(--bg-selected-strong);
+  animation: sqlstudio-line-flash 1400ms ease-out forwards;
+}
+
+@keyframes sqlstudio-line-flash {
+  0%,
+  40% {
+    background: var(--bg-selected-strong);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .monaco-editor .sqlstudio-line-flash {
+    animation: none;
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "tsBuildInfoFile": "node_modules/.cache/tsconfig.web.tsbuildinfo"
+  },
+  "include": [
+    "src/app/renderer/**/*.ts",
+    "src/app/renderer/**/*.tsx",
+    "src/app/*.ts",
+    "src/features/*/contracts.ts",
+    "src/features/*/renderer/**/*.ts",
+    "src/features/*/renderer/**/*.tsx",
+    "src/shared/ui/**/*.ts",
+    "src/shared/ui/**/*.tsx",
+    "src/shared/ipc/contract.ts",
+    "src/shared/ipc/channels.ts",
+    "src/shared/ipc/bridge.ts",
+    "src/shared/ipc/errors.ts",
+    "src/shared/ipc/renderer/**/*.ts",
+    "src/shared/sql/**/*.ts",
+    "src/shared/types/**/*.ts",
+    "src/shared/*.ts"
+  ],
+  "exclude": ["src/**/main/**"]
+}

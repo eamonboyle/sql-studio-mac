@@ -1,0 +1,187 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+/* Tailwind scans feature + shared UI sources outside the renderer root. */
+@source '../../../features';
+@source '../../../shared/ui';
+
+/*
+ * Semantic theme. Default palettes, radii and type scale are cleared so only tokens can be used.
+ * Colors:  bg-surface bg-sidebar bg-raised bg-hover bg-pressed bg-selected bg-input
+ *          text-primary text-secondary text-tertiary text-faint text-disabled
+ *          border-default border-subtle border-strong
+ *          accent accent-fg accent-soft success warning error error-soft
+ *          env-local env-development env-staging env-production
+ */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --color-surface: var(--bg-app);
+  --color-sidebar: var(--bg-sidebar);
+  --color-raised: var(--bg-raised);
+  --color-hover: var(--bg-hover);
+  --color-pressed: var(--bg-pressed);
+  --color-selected: var(--bg-selected);
+  --color-selected-strong: var(--bg-selected-strong);
+  --color-overlay: var(--bg-overlay);
+  --color-input: var(--bg-input);
+
+  --color-default: var(--border-default);
+  --color-subtle: var(--border-subtle);
+  --color-strong: var(--border-strong);
+
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-tertiary: var(--text-tertiary);
+  --color-faint: var(--text-faint);
+  --color-disabled: var(--text-disabled);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-error: var(--error);
+  --color-error-soft: var(--error-soft);
+  --color-focus: var(--focus-ring);
+
+  --color-env-local: var(--env-local);
+  --color-env-development: var(--env-development);
+  --color-env-staging: var(--env-staging);
+  --color-env-production: var(--env-production);
+
+  --font-*: initial;
+  --font-sans: var(--ui-font);
+  --font-mono: var(--mono-font);
+
+  --text-*: initial;
+  --text-2xs: 10px;
+  --text-2xs--line-height: 14px;
+  --text-xs: 11px;
+  --text-xs--line-height: 16px;
+  --text-sm: 12px;
+  --text-sm--line-height: 16px;
+  --text-md: 13px;
+  --text-md--line-height: 18px;
+  --text-lg: 15px;
+  --text-lg--line-height: 20px;
+
+  --radius-*: initial;
+  --radius-control: var(--control-radius);
+  --radius-menu: var(--menu-radius);
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  --shadow-menu: var(--menu-shadow);
+  --shadow-dialog: var(--dialog-shadow);
+
+  /* px, not rem: the root font-size is 12px. */
+  --spacing: 4px;
+
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@utility tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility drag-region {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+@utility no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  html {
+    font-family: var(--ui-font);
+    font-size: 12px;
+    line-height: 16px;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    user-select: none;
+    cursor: default;
+  }
+
+  /* Chrome text is not selectable; content areas opt back in with select-text. */
+  input,
+  textarea,
+  [contenteditable='true'],
+  .select-text {
+    user-select: text;
+    cursor: auto;
+  }
+
+  button {
+    cursor: default;
+  }
+
+  code,
+  kbd,
+  pre,
+  .font-mono {
+    font-family: var(--mono-font);
+  }
+
+  :focus {
+    outline: none;
+  }
+
+  :focus-visible {
+    outline: 1px solid var(--focus-ring);
+    outline-offset: -1px;
+  }
+
+  ::selection {
+    background: var(--bg-selected-strong);
+  }
+
+  /* Thin overlay-style scrollbars that match the theme. */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}

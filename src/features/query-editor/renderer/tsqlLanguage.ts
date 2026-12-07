@@ -1,0 +1,233 @@
+/**
+ * T-SQL Monarch grammar + language configuration for Monaco's 'tsql' language.
+ * Pure data (type-only Monaco import) so it can be tokenized in unit tests.
+ *
+ * Covers: reserved keywords + common non-reserved T-SQL keywords, built-in functions, data types,
+ * [bracketed] / "quoted" identifiers, N'unicode' strings with '' escapes, @variables and
+ * @@system functions, #temp / ##global temp tables, -- and NESTED /* *\/ comments, hex/decimal
+ * numbers, and GO batch separator lines (GO [count]).
+ */
+import type * as Monaco from 'monaco-editor/editor';
+import { TSQL_FUNCTIONS, TSQL_KEYWORDS } from '@shared/sql/keywords';
+
+export const TSQL_LANGUAGE_ID = 'tsql';
+
+/** Non-reserved words that read as keywords in everyday T-SQL. */
+export const TSQL_EXTRA_KEYWORDS: readonly string[] = [
+  'AFTER',
+  'APPLY',
+  'CATCH',
+  'COMMITTED',
+  'CONCAT_NULL_YIELDS_NULL',
+  'DEADLOCK_PRIORITY',
+  'FIRST',
+  'FOLLOWING',
+  'IMMEDIATE',
+  'INCLUDE',
+  'INSTEAD',
+  'ISOLATION',
+  'LAST',
+  'LEVEL',
+  'LOCK_TIMEOUT',
+  'MATCHED',
+  'MAXDOP',
+  'NEXT',
+  'NOCOUNT',
+  'NOEXEC',
+  'NOLOCK',
+  'NOWAIT',
+  'OFFSET',
+  'ONLY',
+  'OUT',
+  'OUTPUT',
+  'PARTITION',
+  'PRECEDING',
+  'QUOTED_IDENTIFIER',
+  'ANSI_NULLS',
+  'ANSI_PADDING',
+  'ANSI_WARNINGS',
+  'ARITHABORT',
+  'RANGE',
+  'READONLY',
+  'RECOMPILE',
+  'REPEATABLE',
+  'RETURNS',
+  'ROW',
+  'ROWLOCK',
+  'ROWS',
+  'SCHEMABINDING',
+  'SERIALIZABLE',
+  'SNAPSHOT',
+  'SOURCE',
+  'STATISTICS_NORECOMPUTE',
+  'TARGET',
+  'THROW',
+  'TIES',
+  'TRY',
+  'UNBOUNDED',
+  'UNCOMMITTED',
+  'UPDLOCK',
+  'XACT_ABORT',
+  'XLOCK',
+  'ENCRYPTION',
+  'EXECUTE_AS',
+  'CALLER',
+  'OWNER',
+  'SELF',
+  'LOGIN',
+  'PERSISTED',
+  'SPARSE',
+  'FILESTREAM',
+  'STATISTICS',
+  'IO',
+  'TIME',
+  'XML',
+  'JSON',
+  'AUTO',
+  'PATH',
+  'RAW',
+  'EXPLICIT',
+  'ROOT',
+  'WITHOUT_ARRAY_WRAPPER',
+  'INCLUDE_NULL_VALUES',
+  'CONCURRENTLY',
+].filter((w) => !TSQL_KEYWORDS.includes(w));
+
+export const TSQL_TYPES: readonly string[] = [
+  'BIGINT',
+  'BINARY',
+  'BIT',
+  'CHAR',
+  'DATE',
+  'DATETIME',
+  'DATETIME2',
+  'DATETIMEOFFSET',
+  'DECIMAL',
+  'FLOAT',
+  'GEOGRAPHY',
+  'GEOMETRY',
+  'HIERARCHYID',
+  'IMAGE',
+  'INT',
+  'INTEGER',
+  'MONEY',
+  'NCHAR',
+  'NTEXT',
+  'NUMERIC',
+  'NVARCHAR',
+  'REAL',
+  'ROWVERSION',
+  'SMALLDATETIME',
+  'SMALLINT',
+  'SMALLMONEY',
+  'SQL_VARIANT',
+  'SYSNAME',
+  'TEXT',
+  'TINYINT',
+  'UNIQUEIDENTIFIER',
+  'VARBINARY',
+  'VARCHAR',
+  'MAX',
+  'VECTOR',
+];
+
+export const tsqlConfiguration: Monaco.languages.LanguageConfiguration = {
+  comments: { lineComment: '--', blockComment: ['/*', '*/'] },
+  brackets: [
+    ['(', ')'],
+    ['[', ']'],
+  ],
+  autoClosingPairs: [
+    { open: '(', close: ')' },
+    { open: '[', close: ']' },
+    { open: "'", close: "'", notIn: ['string', 'comment'] },
+    { open: '"', close: '"', notIn: ['string', 'comment'] },
+  ],
+  surroundingPairs: [
+    { open: '(', close: ')' },
+    { open: '[', close: ']' },
+    { open: "'", close: "'" },
+    { open: '"', close: '"' },
+  ],
+  // `[\w@#$]` so @vars, #temp and $action are single words (double-click, completion ranges).
+  wordPattern: /(-?\d*\.\d\w*)|([^`~!%^&*()\-=+[{\]}\\|;:'",.<>/?\s]+)/,
+  indentationRules: {
+    increaseIndentPattern: /^\s*(BEGIN|CASE)\b(?!.*\bEND\b).*$|\($/i,
+    decreaseIndentPattern: /^\s*(END\b|\))/i,
+  },
+  folding: {
+    markers: { start: /^\s*--\s*#?region\b/i, end: /^\s*--\s*#?endregion\b/i },
+  },
+};
+
+export const tsqlMonarch: Monaco.languages.IMonarchLanguage = {
+  defaultToken: '',
+  tokenPostfix: '.tsql',
+  ignoreCase: true,
+  brackets: [
+    { open: '[', close: ']', token: 'delimiter.square' },
+    { open: '(', close: ')', token: 'delimiter.parenthesis' },
+  ],
+  keywords: [...TSQL_KEYWORDS, ...TSQL_EXTRA_KEYWORDS],
+  functions: [...TSQL_FUNCTIONS],
+  types: [...TSQL_TYPES],
+  tokenizer: {
+    root: [
+      // GO [count] on its own line (optionally followed by a comment) is a batch separator.
+      [/^\s*GO(?:\s+\d+)?\s*(?=--|$)/, 'keyword.batch'],
+      { include: '@comments' },
+      [/\s+/, 'white'],
+      [/N'/, { token: 'string', next: '@string' }],
+      [/'/, { token: 'string', next: '@string' }],
+      [/\[/, { token: 'identifier.quote', next: '@bracketed' }],
+      [/"/, { token: 'identifier.quote', next: '@quoted' }],
+      // Monarch reads '@name' as an attribute reference; '@@' is a literal '@'.
+      [/@@@@[\w@#$]+/, 'predefined'],
+      [/@[\w@#$]+/, 'variable'],
+      [/##?[\w@#$]+/, 'identifier.temp'],
+      [/0x[0-9a-f]*/, 'number.hex'],
+      [/((\d+(\.\d*)?)|(\.\d+))(e[-+]?\d+)?/, 'number'],
+      [/\$[\w]+/, 'predefined'],
+      [
+        /[a-z_][\w@#$]*/,
+        {
+          cases: {
+            '@keywords': 'keyword',
+            '@types': 'type',
+            '@functions': 'predefined',
+            '@default': 'identifier',
+          },
+        },
+      ],
+      [/[()]/, '@brackets'],
+      [/[;,.]/, 'delimiter'],
+      [/[<>=!%&+\-*/|~^:]/, 'operator'],
+    ],
+    comments: [
+      [/--.*$/, 'comment'],
+      [/\/\*/, { token: 'comment', next: '@blockComment' }],
+    ],
+    // T-SQL block comments nest: /* a /* b */ still a comment */.
+    blockComment: [
+      [/[^/*]+/, 'comment'],
+      [/\/\*/, { token: 'comment', next: '@push' }],
+      [/\*\//, { token: 'comment', next: '@pop' }],
+      [/[/*]/, 'comment'],
+    ],
+    string: [
+      [/[^']+/, 'string'],
+      [/''/, 'string.escape'],
+      [/'/, { token: 'string', next: '@pop' }],
+    ],
+    bracketed: [
+      [/[^\]]+/, 'identifier'],
+      [/\]\]/, 'identifier'],
+      [/\]/, { token: 'identifier.quote', next: '@pop' }],
+    ],
+    quoted: [
+      [/[^"]+/, 'identifier'],
+      [/""/, 'identifier'],
+      [/"/, { token: 'identifier.quote', next: '@pop' }],
+    ],
+  },
+};

@@ -1,0 +1,45 @@
+# Local macOS packaging only (no publishing, no CI). See docs/decisions/0006-packaging.md.
+appId: dev.local.sqlstudio
+productName: SQL Studio
+copyright: SQL Studio
+directories:
+  output: release/${version}
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+asarUnpack: []
+npmRebuild: false
+electronLanguages: [en]
+mac:
+  target:
+    - target: dir
+      arch: [arm64]
+    - target: dmg
+      arch: [arm64]
+  category: public.app-category.developer-tools
+  icon: build/icon.icns
+  # No Developer ID available locally: ad-hoc sign ('-'). Required on Apple Silicon because flipping
+  # Electron fuses invalidates the original signature (identity: null => SIGKILL "Code Signature Invalid").
+  # Not notarised: Gatekeeper requires right-click > Open on other machines. Do not bypass macOS protections.
+  identity: '-'
+  # Hardened runtime: DYLD_INSERT_LIBRARIES & co. are ignored, so nothing can be injected into the process that
+  # decrypts safeStorage secrets. Exceptions are only what V8 needs (build/entitlements.mac.plist).
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  gatekeeperAssess: false
+  darkModeSupport: true
+dmg:
+  writeUpdateInfo: false
+publish: null
+# Harden the packaged binary: no ELECTRON_RUN_AS_NODE, NODE_OPTIONS or --inspect; code only from a
+# validated app.asar. (This also means Playwright cannot drive the packaged app; e2e uses out/.)
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true

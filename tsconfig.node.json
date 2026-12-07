@@ -1,0 +1,26 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node", "vite/client"],
+    "tsBuildInfoFile": "node_modules/.cache/tsconfig.node.tsbuildinfo"
+  },
+  "include": [
+    "electron.vite.config.ts",
+    "vitest.config.ts",
+    "src/app/main/**/*.ts",
+    "src/app/preload/**/*.ts",
+    "src/app/*.ts",
+    "src/features/*/contracts.ts",
+    "src/features/*/main/**/*.ts",
+    "src/features/*/*.test.ts",
+    "src/shared/ipc/**/*.ts",
+    "src/shared/sql/**/*.ts",
+    "src/shared/types/**/*.ts",
+    "src/shared/*.ts",
+    "tests/integration/**/*.ts",
+    "tests/lint/**/*.ts",
+    "scripts/**/*.ts"
+  ],
+  "exclude": ["src/shared/ipc/renderer/**"]
+}
