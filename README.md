@@ -101,7 +101,7 @@ not verified against a domain.
 - [AGENTS.md](AGENTS.md): contributor/agent guide (boundaries, IPC rules, ownership, definition of done)
 - [docs/architecture.md](docs/architecture.md), [docs/product.md](docs/product.md), [docs/progress.md](docs/progress.md)
 - [docs/verification.md](docs/verification.md), [docs/decisions/](docs/decisions/) (ADRs), [docs/reviews/](docs/reviews/) (security and SQL correctness reviews)
-- [screenshots/](screenshots/): product screenshots (regenerate with `corepack pnpm screenshots`)
+- [Screenshots](screenshots/README.md): a tour of every screen (regenerate with `corepack pnpm screenshots`)
 - Per-feature notes in `src/features/<feature>/README.md`
 
 ## License
