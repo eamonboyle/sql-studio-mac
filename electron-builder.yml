@@ -1,7 +1,7 @@
 # Local macOS packaging only (no publishing, no CI). See docs/decisions/0006-packaging.md.
 appId: dev.local.sqlstudio
 productName: SQL Studio
-copyright: SQL Studio
+copyright: Copyright © 2026 Eamon Boyle
 directories:
   output: release/${version}
   buildResources: build

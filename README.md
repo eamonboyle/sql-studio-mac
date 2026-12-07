@@ -103,3 +103,9 @@ not verified against a domain.
 - [docs/verification.md](docs/verification.md), [docs/decisions/](docs/decisions/) (ADRs), [docs/reviews/](docs/reviews/) (security and SQL correctness reviews)
 - [screenshots/](screenshots/): product screenshots (regenerate with `corepack pnpm screenshots`)
 - Per-feature notes in `src/features/<feature>/README.md`
+
+## License
+
+[MIT](LICENSE). Bundled third-party code keeps its own licenses (MIT, BSD, Apache-2.0, ISC and similar; run
+`corepack pnpm licenses list --prod`). The JetBrains Mono font is under the SIL Open Font License 1.1. tedious is
+shipped with a small patch (`patches/`) under its MIT license.
