@@ -1,7 +1,7 @@
 {
   "name": "sql-studio",
   "productName": "SQL Studio",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "A fast, secure, macOS-first SQL Server desktop client.",
   "author": "Eamon Boyle",
