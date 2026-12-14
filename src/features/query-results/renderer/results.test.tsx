@@ -353,6 +353,41 @@ describe('ResultsView', () => {
     expect(qa('[data-testid="results-find"]')).toHaveLength(1);
   });
 
+  it('groups keystrokes but searches pasted and multi-character input on the next turn', async () => {
+    vi.useFakeTimers();
+    try {
+      render(view(exec({ resultSets: [resultSet([col(0, 'name', 'nvarchar')], [['alpha'], ['alpine'], ['beta']])] })));
+      act(() => q<HTMLButtonElement>('button[aria-label="Find in loaded rows"]').click());
+      const input = q<HTMLInputElement>('[data-testid="results-find"] input');
+      const count = () => q('[data-testid="results-find-count"]').textContent;
+      const edit = (value: string, inputType = 'insertText') =>
+        act(() => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+          input.dispatchEvent(new InputEvent('input', { inputType, bubbles: true }));
+        });
+      const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+      edit('a');
+      await advance(80);
+      edit('al');
+      await advance(80);
+      expect(count()).toBe('Searching…');
+      await advance(20);
+      expect(count()).toBe('1 of 2');
+      edit('alpha');
+      await advance(0);
+      expect(count()).toBe('1 of 1');
+      edit('alphax');
+      edit('beta', 'insertFromPaste');
+      await advance(0);
+      expect(count()).toBe('1 of 1');
+      expect(cell(2, 0).className).toContain('bg-warning');
+      await advance(120);
+      expect(count()).toBe('1 of 1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says when a query completed without result sets', () => {
     render(view(exec({ executionId: 'e4', rowsAffected: 3 })));
     act(() => {

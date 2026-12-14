@@ -107,6 +107,7 @@ export interface ResultsGridProps {
   onUiChange: (patch: Partial<GridUiState>) => void;
   /** Find query ('' when the find bar is closed). */
   findQuery: string;
+  findImmediately?: boolean;
   onFindStatus?: (status: FindStatus) => void;
   onSortingChange?: (sorting: boolean) => void;
   /** Cmd+F inside the grid. */
@@ -347,9 +348,9 @@ export function ResultsGrid(props: ResultsGridProps) {
   useEffect(() => {
     // Debounce typing, not incoming rows: a continuous stream must not postpone the first search.
     if (!search.query) return;
-    const timer = setTimeout(() => setReadySearch(search), 120);
+    const timer = setTimeout(() => setReadySearch(search), props.findImmediately ? 0 : 100);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, props.findImmediately]);
 
   useEffect(() => {
     if (readySearch !== search || !searching) return;

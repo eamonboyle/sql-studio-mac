@@ -25,6 +25,7 @@ export function nextSort(current: SortState | null, col: number): SortState | nu
 const collator = new Intl.Collator(undefined, { sensitivity: 'accent' });
 
 type ValueAt = (index: number) => CellValue;
+type Comparator = (a: number, b: number) => number;
 
 function isNumericColumn(value: ValueAt, count: number, kind: ColumnKind): boolean {
   if (kind === 'number' || kind === 'bit') return true;
@@ -73,7 +74,15 @@ export function sortBothDirections(values: readonly CellValue[], kind: ColumnKin
   return { asc, desc };
 }
 
-function columnComparator(value: ValueAt, n: number, kind: ColumnKind): (a: number, b: number) => number {
+function columnComparator(value: ValueAt, n: number, kind: ColumnKind): Comparator {
+  if (kind === 'number' || kind === 'date') {
+    let first: CellValue = null;
+    for (let i = 0; i < n && first === null; i++) first = value(i);
+    if (typeof first === 'string') {
+      const compare = kind === 'number' ? fixedScaleComparator(value, n) : instantComparator(value, n);
+      if (compare) return compare;
+    }
+  }
   if (isNumericColumn(value, n, kind)) {
     const keys = new Float64Array(n);
     const nulls = new Uint8Array(n);
@@ -89,26 +98,20 @@ function columnComparator(value: ValueAt, n: number, kind: ColumnKind): (a: numb
       if (ka < kb) return -1;
       if (ka > kb) return 1;
 
-      // Equal as doubles: compare canonical SQL digits directly at the same width and scale.
+      // Numeric text and mixed scales can still tie as doubles.
       const va = value(a);
       const vb = value(b);
       if (va === vb || typeof va !== 'string' || typeof vb !== 'string') return 0;
-      if (kind === 'number' && ka !== 0 && va.length === vb.length && va.indexOf('.') === vb.indexOf('.')) {
-        return (va < vb ? -1 : 1) * (ka < 0 ? -1 : 1);
-      }
       return compareDecimalStrings(va, vb);
     };
   }
 
-  const instants = kind === 'date' ? instantKeys(value, n) : null;
-  const keys: (string | null)[] = instants ?? new Array<string | null>(n);
-  if (!instants) {
-    for (let i = 0; i < n; i++) {
-      const v = value(i);
-      keys[i] = v === null ? null : cellText(v);
-    }
+  const keys = new Array<string | null>(n);
+  for (let i = 0; i < n; i++) {
+    const v = value(i);
+    keys[i] = v === null ? null : cellText(v);
   }
-  const compare = instants ? (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0) : collator.compare;
+  const compare = collator.compare;
   return (a, b) => {
     const ka = keys[a] ?? null;
     const kb = keys[b] ?? null;
@@ -117,31 +120,81 @@ function columnComparator(value: ValueAt, n: number, kind: ColumnKind): (a: numb
   };
 }
 
-const DATETIMEOFFSET_RE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))? ([+-])(\d{2}):(\d{2})$/;
-
-/**
- * datetimeoffset values ('YYYY-MM-DD HH:MM:SS.fffffff ±hh:mm') as sortable UTC keys, so they order by instant
- * like SQL Server; null when any value isn't one (other date/time types already sort correctly as text).
- */
-function instantKeys(value: ValueAt, n: number): (string | null)[] | null {
-  const keys: (string | null)[] = new Array<string | null>(n);
-  let seen = false;
+// A fixed-scale SQL decimal is a signed integer once the point is removed. Three exact
+// 13-digit parts cover all 38 digits plus the leading zero of decimal(38,38).
+function fixedScaleComparator(value: ValueAt, n: number): Comparator | null {
+  const high = new Float64Array(n);
+  const middle = new Float64Array(n);
+  const low = new Float64Array(n);
+  let scale: number | undefined;
   for (let i = 0; i < n; i++) {
     const v = value(i);
     if (v === null) {
-      keys[i] = null;
+      high[i] = Number.MIN_SAFE_INTEGER;
       continue;
     }
-    const m = typeof v === 'string' ? DATETIMEOFFSET_RE.exec(v) : null;
-    if (!m) return null;
-    const [, y, mo, d, h, mi, sec, frac = '', sign, oh, om] = m;
-    const offsetMinutes = (sign === '-' ? -1 : 1) * (Number(oh) * 60 + Number(om));
-    const date = new Date(0);
-    date.setUTCFullYear(Number(y), Number(mo) - 1, Number(d));
-    date.setUTCHours(Number(h), Number(mi) - offsetMinutes, Number(sec), 0);
-    // toISOString keeps 4-digit years for 0001-9999 and the offset is whole minutes: the fraction carries over.
-    keys[i] = `${date.toISOString().slice(0, 19)}.${frac.padEnd(7, '0')}`;
-    seen = true;
+    if (typeof v !== 'string') return null;
+    const start = v[0] === '-' ? 1 : 0;
+    const sign = start ? -1 : 1;
+    const point = v.indexOf('.');
+    const places = point < 0 ? 0 : v.length - point - 1;
+    scale ??= places;
+    let remaining = v.length - start - Number(point >= 0);
+    if (places !== scale || remaining < 1 || remaining > 39) return null;
+    let part = 0;
+    for (let j = start; j < v.length; j++) {
+      if (j === point) continue;
+      const digit = v.charCodeAt(j) - 48;
+      if (digit < 0 || digit > 9) return null;
+      part = part * 10 + digit;
+      remaining--;
+      if (remaining === 26) {
+        high[i] = sign * part;
+        part = 0;
+      } else if (remaining === 13) {
+        middle[i] = sign * part;
+        part = 0;
+      }
+    }
+    low[i] = sign * part;
   }
-  return seen ? keys : null;
+  return (a, b) => high[a]! - high[b]! || middle[a]! - middle[b]! || low[a]! - low[b]!;
+}
+
+const DATETIMEOFFSET_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,7})? [+-]\d{2}:\d{2}$/;
+
+function digits(text: string, start: number, end: number): number {
+  let result = 0;
+  for (let i = start; i < end; i++) result = result * 10 + text.charCodeAt(i) - 48;
+  return result;
+}
+
+// Keep the fractional ticks separate: 100 ns ticks since year 1 exceed Number.MAX_SAFE_INTEGER.
+function instantComparator(value: ValueAt, n: number): Comparator | null {
+  const whole = new Float64Array(n);
+  const ticks = new Uint32Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = value(i);
+    if (v === null) {
+      whole[i] = Number.MIN_SAFE_INTEGER;
+      continue;
+    }
+    if (typeof v !== 'string' || !DATETIMEOFFSET_RE.test(v)) return null;
+    const zone = v.length - 6;
+    const offset = (v[zone] === '-' ? -1 : 1) * (digits(v, zone + 1, zone + 3) * 60 + digits(v, zone + 4, v.length));
+    // Shift every key by one Gregorian cycle: Date.UTC otherwise maps years 1–99 to 1901–1999.
+    whole[i] = Date.UTC(
+      digits(v, 0, 4) + 400,
+      digits(v, 5, 7) - 1,
+      digits(v, 8, 10),
+      digits(v, 11, 13),
+      digits(v, 14, 16) - offset,
+      digits(v, 17, 19),
+    );
+    if (v[19] === '.') {
+      const fractionEnd = zone - 1;
+      ticks[i] = digits(v, 20, fractionEnd) * 10 ** (7 - (fractionEnd - 20));
+    }
+  }
+  return (a, b) => whole[a]! - whole[b]! || ticks[a]! - ticks[b]!;
 }

@@ -65,6 +65,7 @@ interface FindState {
   tabId?: string;
   open: boolean;
   query: string;
+  immediate?: boolean;
 }
 const CLOSED_FIND: FindState = { open: false, query: '' };
 
@@ -232,7 +233,7 @@ export function ResultsView({ tabId, execution, maximized, onToggleMaximize }: R
               inputRef={findInputRef}
               query={find.query}
               status={findStatus}
-              onQuery={(query) => setFind({ open: true, query })}
+              onQuery={(query, immediate) => setFind({ open: true, query, immediate })}
               onStep={(d) => gridApi.current?.findStep(d)}
               onClose={closeFind}
             />
@@ -285,6 +286,7 @@ export function ResultsView({ tabId, execution, maximized, onToggleMaximize }: R
                   ui={gridUi}
                   onUiChange={onGridUiChange}
                   findQuery={find.open ? find.query : ''}
+                  findImmediately={find.immediate}
                   onFindStatus={setFindStatus}
                   onSortingChange={setSorting}
                   onRequestFind={openFind}
@@ -436,7 +438,7 @@ function FindBar({
   inputRef: React.RefObject<HTMLInputElement | null>;
   query: string;
   status: FindStatus;
-  onQuery: (query: string) => void;
+  onQuery: (query: string, immediate: boolean) => void;
   onStep: (delta: 1 | -1) => void;
   onClose: () => void;
 }) {
@@ -456,7 +458,10 @@ function FindBar({
           aria-label="Find in loaded rows"
           placeholder="Find in loaded rows"
           className="h-5 w-48 pr-16 text-xs"
-          onChange={(e) => onQuery(e.target.value)}
+          onChange={(e) => {
+            const pasted = e.nativeEvent instanceof InputEvent && e.nativeEvent.inputType === 'insertFromPaste';
+            onQuery(e.target.value, pasted || e.target.value.length > query.length + 1);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();

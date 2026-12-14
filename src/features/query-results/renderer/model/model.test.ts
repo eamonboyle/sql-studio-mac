@@ -137,6 +137,35 @@ describe('sort permutation', () => {
     expect([...desc].slice(2, 4)).toEqual([2, 5]);
   });
 
+  it('preserves 100 ns ticks and stable ties across leap days, century boundaries and offsets', () => {
+    const order = sortBothDirections(
+      [
+        '9999-12-31 23:59:59.9999999 +00:00',
+        '2000-03-01 13:59:59.1 +14:00',
+        '0001-01-01 00:00:00 +00:00',
+        '2000-02-29 09:59:59.1000000 -14:00',
+        '2000-02-29 23:59:59.0999999 +00:00',
+        '1900-03-01 00:00:00 +00:00',
+        '1900-02-28 23:00:00 -01:00',
+        '9999-12-31 23:59:59.9999998 +00:00',
+        null,
+      ],
+      'date',
+    );
+    expect([...order.asc]).toEqual([8, 2, 5, 6, 4, 1, 3, 7, 0]);
+    expect([...order.desc]).toEqual([0, 7, 1, 3, 4, 5, 6, 2, 8]);
+  });
+
+  it('keeps all 38 decimal places and compares signed groups on either side of zero', () => {
+    const tiny = `0.${'0'.repeat(37)}1`;
+    const values = [tiny, `-${tiny}`, null, `0.${'9'.repeat(38)}`, `-0.${'0'.repeat(38)}`, `0.${'0'.repeat(38)}`];
+    const order = sortBothDirections(values, 'number');
+    expect([...order.asc]).toEqual([2, 1, 4, 5, 0, 3]);
+    expect([...order.desc]).toEqual([3, 0, 4, 5, 1, 2]);
+    const large = ['9'.repeat(38), '1' + '0'.repeat(37), '9'.repeat(37), '9'.repeat(37) + '8'];
+    expect([...sortBothDirections(large, 'number').asc]).toEqual([2, 1, 3, 0]);
+  });
+
   it('compares decimal strings exactly, and numeric-looking text columns numerically', () => {
     const rows: CellValue[][] = [['10.5'], ['9.25'], ['-1'], ['12345678901234567890.2'], ['12345678901234567890.1']];
     expect(apply(rows, sortPermutation(rows, rows.length, { col: 0, dir: 'asc' }, 'number'))).toEqual([

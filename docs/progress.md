@@ -36,6 +36,102 @@ Loading tedious on demand moves some launch time to the first connection. The bu
 responsive rather than making the initial operation finish sooner: the first sort took 165 → 200 ms and the
 first format took 175 → 202 ms. The grid reuses both index orders without reordering the original data.
 
+### Results grid: adaptive Find and exact TypeScript sorting
+
+Kept the app in TypeScript. Find skips the old 120 ms delay for pastes and multi-character growth,
+but groups typing until a 100 ms pause. Both grid and worker sorts precompute exact fixed-scale decimal
+keys and UTC instants with separate 100 ns fractions. No new runtime, build tools, IPC or permission changes.
+
+Compared production Electron builds against `763d976` on an Apple M6 with synthetic SQL Server results.
+Times are medians [min–max] in ms after warm-up, alternating builds. Sort measures a header click through
+one frame after the grid updates, including worker startup and transfer, excluding SQL execution. Two runs
+with opposite launch order, seven samples each per build and case (14 per side):
+
+| Rows | First local sort | Before | After |
+|---:|---|---:|---:|
+| 100,000 | Integer | 25.1 [23.2–32.5] | 25.0 [23.4–33.4] |
+| 100,000 | Exact decimal | 66.6 [58.2–66.8] | 33.3 [32.4–41.2] |
+| 100,000 | Datetimeoffset | 99.9 [91.3–100.0] | 41.7 [40.7–41.8] |
+| 100,000 | Text | 66.7 [65.5–66.8] | 74.7 [66.6–75.0] |
+| 300,000 | Integer | 49.5 [48.9–58.4] | 49.6 [48.9–57.5] |
+| 300,000 | Exact decimal | 149.8 [141.4–166.7] | 66.7 [66.0–75.0] |
+| 300,000 | Datetimeoffset | 258.3 [258.0–275.0] | 74.8 [66.7–75.0] |
+| 300,000 | Text | 174.8 [173.7–175.0] | 175.0 [173.8–183.3] |
+
+All 224 sorts passed worker, stable tie, reversal and clear checks. A separate comparison matched 172,808
+indices across decimal scales 0–38, time scales 0–7, offsets and fallbacks. The decimal fixture stresses
+values indistinguishable as doubles; typical prices need not see the same gain. Separate CPU samples showed
+key preparation and stable index sorting still cost time; text remained dominated by locale comparison.
+At 100k, text after datetimeoffset took one extra frame. With integers instead of timestamps preceding
+text, both medians were 74.9 ms (before 66.6–75.0, after 66.7–75.0; seven per side). No consistent text win.
+
+Find measures input through one frame after the count updates, seven samples per build on eight-column
+results. The combined row sums four whole-term searches, one decimal sort and a CSV export per sample.
+It excludes loading, typing and time between interactions.
+
+| Rows | Operation | Before | After |
+|---:|---|---:|---:|
+| 10,000 | Whole term, ten hits | 133.2 [132.7–133.5] | 16.6 [16.4–17.4] |
+| 100,000 | Whole term, ten hits | 158.2 [149.3–159.0] | 33.3 [33.2–34.0] |
+| 100,000 | After last keystroke | 165.7 [164.2–168.3] | 147.6 [144.0–149.9] |
+| 100,000 | Four searches + sort + CSV | 756.6 [748.0–789.3] | 207.1 [198.0–209.1] |
+
+No failures across 28 measured workflows. Match counts, sorted rows and CSV fingerprints agreed.
+Neither build completed intermediate searches during typing at 80 ms per character. Most of the gain
+comes from removing idle time before whole-term searches, not accelerating SQL, CSV or the scan itself.
+Local evidence: `artifacts/verification/sort-typescript{,-reversed,-text-control}.json` and
+`find-typescript-{10000,100000}.json`.
+
+### Shelved Rust experiments
+
+These are historical comparisons under different machine load. Compare within each experiment, not
+against the later TypeScript timings above. Neither prototype is part of the app.
+
+Compared the second-pass TypeScript worker with a Rust/Wasm worker in production Electron on an Apple M6.
+Two alternating comparisons, each with one warm-up and seven measured runs per case per build. Both ran under
+substantial background load (one-minute load averages 19.0 and 18.2 on 12 logical cores). Times below are
+pooled medians [min–max] in ms, from the sort button click through one frame after the updated grid. This
+includes worker startup, transfer, sorting and rendering, not SQL execution or loading. The extra frame differs
+from the earlier measurements above. The data contained duplicates and NULLs; the decimals deliberately share
+a magnitude where a double alone cannot distinguish them. Ordinary prices may behave differently.
+
+| Loaded rows | Column | TypeScript | Rust build |
+|---:|---|---:|---:|
+| 100,000 | Integer | 33.3 [30.8–41.2] | 31.8 [25.1–37.9] |
+| 100,000 | Exact decimal | 87.1 [81.6–128.7] | 41.0 [40.2–49.8] |
+| 100,000 | Datetimeoffset | 149.1 [124.0–158.3] | 40.2 [32.2–41.7] |
+| 100,000 | Text (control) | 99.2 [90.8–108.8] | 99.3 [89.8–115.8] |
+| 300,000 | Integer | 66.3 [58.4–91.4] | 49.2 [40.2–62.5] |
+| 300,000 | Exact decimal | 249.7 [215.4–308.2] | 82.7 [74.3–93.2] |
+| 300,000 | Datetimeoffset | 425.1 [383.2–525.8] | 66.8 [57.9–83.3] |
+| 300,000 | Text (control) | 274.7 [241.6–474.3] | 282.7 [250.0–361.8] |
+
+All 224 first sorts, reversals and clears completed with zero failures. The benchmark verified Rust ran
+on all 84 eligible requests and nowhere else. Cached reversals stayed similar (16.8 vs 16.6 ms median)
+and the median longest frame gap was 9.4 ms on both sides. No clear change for text or 100k integers.
+
+The largest wins are from avoiding per-row Date/ISO allocations and repeated exact string comparisons.
+A separate Node-only diagnostic used numeric keys in JavaScript too. At 300k rows the isolated medians
+[range] over seven runs were:
+
+| Column | Original JS | Numeric-key JS prototype | Rust/Wasm incl. bridge |
+|---|---:|---:|---:|
+| Integer | 83.8 [68.7–92.1] | 64.3 [46.2–92.3] | 24.5 [21.3–31.2] |
+| Exact decimal | 373.7 [346.1–746.7] | 110.6 [96.6–153.4] | 80.3 [57.9–95.1] |
+| Datetimeoffset | 531.2 [466.5–678.8] | 81.5 [53.7–89.5] | 54.5 [46.2–71.6] |
+
+The diagnostic assumed canonical inputs and checked both full index arrays. Node timings under variable
+load are not a breakdown of Electron elapsed time. Numeric keys recover much of the improvement without
+Rust, and the tuned timestamp ranges overlap. The experimental worker grew from 2.7 to 45.4 kB, and Wasm
+linear memory reached 19.9–27.5 MiB for these 300k sorts (not total app memory or a net memory delta).
+
+A separate native results process also handled search, storage and CSV. With 100k rows, four searches,
+a sort and CSV took 742 ms on the Wasm baseline, 208 ms with adaptive Find alone, 613 ms with the native
+process alone and 97 ms with both (medians of seven). Adaptive timing captured about 83% of the combined
+savings. The prototype kept the existing row stores, assumed a fixed schema and lacked full locale,
+sorted-view and cancellation support. It did not establish an app-wide memory saving. Local report and
+raw data: `artifacts/verification/SQL-Studio-results-engine.pdf`, `results-engine-*.json`, `sort-comparison*.json`.
+
 ### Decisions requiring coordination
 
 `src/app/main/storage.ts` (shared app shell): release the per-file write queue on either outcome without

@@ -52,12 +52,15 @@ active result index.
   orders. The mounted grid caches the last such column (8 bytes per row for both directions). Changing columns,
   clearing the sort or leaving the grid cancels pending work. Copy and Find use the currently displayed order.
   NULLs first ascending / last descending (SQL Server). Numeric columns and all-numeric text columns compare as
-  numbers; equal doubles use exact decimal strings. Canonical SQL values of equal width and scale compare by
-  digits without reparsing. Text uses a case-insensitive collator. datetimeoffset sorts by instant (UTC) like SQL Server.
+  numbers. Fixed-scale decimal strings use three exact signed groups of up to 13 digits, computed once per row.
+  Mixed scales and numeric text use exact string comparisons when doubles tie. Text uses a case-insensitive
+  collator. datetimeoffset sorts by UTC instant, with fractional ticks kept separately for 100 ns precision.
   Row numbers stay with their rows (they show the original position). Copy follows the sorted view; exports keep the server's order.
 - **Find** (Cmd+F with grid focus — Monaco owns Cmd+F in the editor; or the search button): case-insensitive substring
   on loaded values, NULL cells never match, highlights all matches, Enter/Shift+Enter step, "n of m". It filters
-  nothing. While streaming it scans only new rows in 5,000-row steps and the remainder on completion. New matches
+  nothing. Pasting or growing the query by multiple characters starts a search on the next event loop turn.
+  Ordinary typing waits for a 100 ms pause. While streaming it scans only new rows in 5,000-row steps and
+  the remainder on completion. New matches
   don't move the current match, selection or scroll. Changing the query or display order starts a fresh search.
 - **Widths**: from the header and the first 200 values (+1 char slack), type-based when nothing non-NULL was sampled,
   clamped to 48–480 px; users can drag to 2,000 px; double-click the edge autosizes from 200 rows at the scroll position.
