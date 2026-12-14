@@ -140,7 +140,8 @@ as rename failures. No change to the persisted format or IPC contracts.
 
 ## Status
 
-All milestones are complete. V1 is verified locally against a real SQL Server test instance; nothing has been pushed.
+All milestones are complete. V1 is verified locally against a real SQL Server test instance.
+The performance improvements above are included in 0.1.2.
 
 | Milestone | Status | Notes |
 |---|---|---|
@@ -160,7 +161,7 @@ All milestones are complete. V1 is verified locally against a real SQL Server te
 [0007 GO batches](decisions/0007-go-batches.md) · [0008 tab session context](decisions/0008-tab-session-context.md) ·
 [0009 numeric precision](decisions/0009-numeric-precision.md)
 
-## Verification status
+## Original V1 verification
 
 Run output is written locally to `artifacts/verification/` (git-ignored). Details and the
 acceptance checklist: [verification.md](verification.md).
@@ -175,7 +176,7 @@ acceptance checklist: [verification.md](verification.md).
 | `package:mac` + `package-smoke` | Passed (ad-hoc signed, hardened runtime, launches) |
 | Acceptance walkthrough (brief section 23) | 20 Passed against the built app in `out/` |
 | Acceptance walkthrough on the packaged app | Not Run (the packaged app cannot be automated) |
-| CI (`.github/workflows/ci.yml`) | Not Run (never pushed) |
+| CI (`.github/workflows/ci.yml`) | Not run until the first push; see [CI runs](https://github.com/eamonboyle/sql-studio-mac/actions/workflows/ci.yml) |
 
 ## Limitations
 
