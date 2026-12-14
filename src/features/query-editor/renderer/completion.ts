@@ -8,6 +8,8 @@ import { TSQL_EXTRA_KEYWORDS } from './tsqlLanguage';
 
 const PART = String.raw`(?:\[(?:[^\]]|\]\])+\]|"(?:[^"]|"")+"|[A-Za-z_@#$][\w@#$]*)`;
 const NAME = String.raw`${PART}(?:\s*\.\s*${PART}){0,3}`;
+// Match backwards from the cursor, not forwards from every possible start of a long word.
+const QUALIFIER = new RegExp(String.raw`(?<=(${PART}(?:\.${PART})*)\.[\w@#$]*)$`);
 
 const RESERVED = new Set([...TSQL_KEYWORDS, ...TSQL_EXTRA_KEYWORDS].map((k) => k.toUpperCase()));
 
@@ -123,7 +125,7 @@ export function resolveQualifier(statement: string, qualifier: string): TableRef
 
 /** Dotted name immediately before the cursor, e.g. `o.` -> ['o'], `dbo.Orders.Na` -> ['dbo','Orders']. */
 export function qualifierBeforeCursor(lineBeforeCursor: string): string[] | undefined {
-  const m = new RegExp(String.raw`(${PART}(?:\.${PART})*)\.[\w@#$]*$`).exec(lineBeforeCursor);
+  const m = QUALIFIER.exec(lineBeforeCursor);
   return m ? splitName(m[1]!) : undefined;
 }
 

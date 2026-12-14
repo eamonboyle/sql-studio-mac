@@ -92,6 +92,51 @@ describe('HistoryStore', () => {
     expect((await store.list({ limit: 10 })).total).toBe(0);
   });
 
+  it('refreshes paged matches and filter choices after trimming, deleting and clearing', async () => {
+    const { store, profile } = setup({ limit: 2 });
+    const input = { query: 'select', limit: 1 };
+    await store.record(rec('select 1', { database: 'old' }));
+    await store.record(rec('select 2'));
+    expect((await store.list({ ...input, offset: 1 })).entries[0]?.sql).toBe('select 1');
+    profile.name = 'Renamed';
+    await store.record(rec('select 3'));
+    const first = await store.list(input);
+    expect(first.entries[0]?.sql).toBe('select 3');
+    expect(first.facets).toEqual({ profiles: [{ id: 'p1', name: 'Renamed' }], databases: ['master'] });
+    await store.delete(first.entries[0]!.id);
+    expect(await store.list({ ...input, offset: 2 })).toMatchObject({ entries: [], total: 1 });
+    await store.clear();
+    expect(await store.list(input)).toEqual({ entries: [], total: 0, facets: { profiles: [], databases: [] } });
+  });
+
+  it('retries a failed history save on the next flush', async () => {
+    const { store, storage } = setup();
+    vi.spyOn(storage, 'writeJsonAtomic').mockRejectedValueOnce(new Error('disk full'));
+    await store.record(rec('select 1'));
+    await expect(store.flush()).rejects.toThrow('disk full');
+    await store.flush();
+    expect(storage.files.get(HISTORY_FILE)).toContain('select 1');
+  });
+
+  it('waits for an in-flight save when flushing again on quit', async () => {
+    const { store, storage } = setup();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const write = vi.spyOn(storage, 'writeJsonAtomic').mockReturnValueOnce(pending);
+    await store.record(rec('select 1'));
+    const saving = store.flush();
+    const quitting = store.flush();
+    const finished = vi.fn();
+    void quitting.then(finished);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(finished).not.toHaveBeenCalled();
+    finish();
+    await Promise.all([saving, quitting]);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   it('debounces writes to at most one per second and flushes on demand', async () => {
     vi.useFakeTimers();
     try {

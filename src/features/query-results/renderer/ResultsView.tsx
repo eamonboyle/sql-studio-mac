@@ -101,6 +101,7 @@ export function ResultsView({ tabId, execution, maximized, onToggleMaximize }: R
   const find = findState.tabId === tabId ? findState : CLOSED_FIND;
   const setFind = useCallback((next: Omit<FindState, 'tabId'>) => setFindState({ ...next, tabId }), [tabId]);
   const [findStatus, setFindStatus] = useState<FindStatus>(NO_FIND);
+  const [sorting, setSorting] = useState(false);
   const findInputRef = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -209,7 +210,7 @@ export function ResultsView({ tabId, execution, maximized, onToggleMaximize }: R
         <div className="ml-auto flex shrink-0 items-center gap-1" onDoubleClick={(e) => e.stopPropagation()}>
           {sortedColumn && gridUi.sort ? (
             <span className="mr-1 inline-flex items-center gap-1 text-xs text-secondary" data-testid="sorted-locally">
-              Sorted locally by {headerLabel(sortedColumn).text}
+              {sorting ? 'Sorting locally by' : 'Sorted locally by'} {headerLabel(sortedColumn).text}
               {gridUi.sort.dir === 'asc' ? (
                 <ArrowUp size={14} strokeWidth={1.75} />
               ) : (
@@ -285,6 +286,7 @@ export function ResultsView({ tabId, execution, maximized, onToggleMaximize }: R
                   onUiChange={onGridUiChange}
                   findQuery={find.open ? find.query : ''}
                   onFindStatus={setFindStatus}
+                  onSortingChange={setSorting}
                   onRequestFind={openFind}
                   onNotify={notify}
                 />

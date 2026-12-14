@@ -196,9 +196,15 @@ export function isCellSelected(sel: GridSelection | null, row: number, col: numb
  */
 export function rowSelectionKey(sel: GridSelection | null, row: number): string {
   if (!sel) return '';
+  return columnSpans(sel, row)
+    .map(([l, r]) => `${l}-${r}`)
+    .join(',');
+}
+
+function columnSpans(sel: GridSelection, row: number): [number, number][] {
   const spans: [number, number][] = [];
   for (const r of sel.ranges) if (row >= r.top && row <= r.bottom) spans.push([r.left, r.right]);
-  if (spans.length === 0) return '';
+  if (spans.length <= 1) return spans;
   spans.sort((a, b) => a[0] - b[0]);
   const merged: [number, number][] = [];
   for (const s of spans) {
@@ -206,7 +212,7 @@ export function rowSelectionKey(sel: GridSelection | null, row: number): string 
     if (last && s[0] <= last[1] + 1) last[1] = Math.max(last[1], s[1]);
     else merged.push([s[0], s[1]]);
   }
-  return merged.map(([l, r]) => `${l}-${r}`).join(',');
+  return merged;
 }
 
 export function parseRowSelectionKey(key: string): [number, number][] {
@@ -217,28 +223,44 @@ export function parseRowSelectionKey(key: string): [number, number][] {
   });
 }
 
+export function range(length: number, start = 0): number[] {
+  const result = new Array<number>(length);
+  for (let i = 0; i < length; i++) result[i] = start + i;
+  return result;
+}
+
+function indices(ranges: CellRange[], start: 'top' | 'left', end: 'bottom' | 'right'): number[] {
+  const sorted = ranges.length === 1 ? ranges : [...ranges].sort((a, b) => a[start] - b[start]);
+  const first = sorted[0];
+  if (!first) return [];
+  const result = range(first[end] - first[start] + 1, first[start]);
+  for (let j = 1; j < sorted.length; j++) {
+    const span = sorted[j]!;
+    const next = Math.max(span[start], result[result.length - 1]! + 1);
+    for (let i = next; i <= span[end]; i++) result.push(i);
+  }
+  return result;
+}
+
 /** Rows and columns covered by the selection, ascending and unique — the shape copied as TSV. */
 export function selectionShape(sel: GridSelection | null): { rows: number[]; cols: number[] } {
   if (!sel) return { rows: [], cols: [] };
-  const rows = new Set<number>();
-  const cols = new Set<number>();
-  for (const r of sel.ranges) {
-    for (let i = r.top; i <= r.bottom; i++) rows.add(i);
-    for (let j = r.left; j <= r.right; j++) cols.add(j);
-  }
-  const asc = (a: number, b: number) => a - b;
-  return { rows: [...rows].sort(asc), cols: [...cols].sort(asc) };
-}
-
-/** True when every cell of rows × cols is selected (single rectangle or row/column selections). */
-export function isRectangular(sel: GridSelection | null): boolean {
-  if (!sel || sel.ranges.length <= 1) return true;
-  const { rows, cols } = selectionShape(sel);
-  for (const r of rows) for (const c of cols) if (!isCellSelected(sel, r, c)) return false;
-  return true;
+  return { rows: indices(sel.ranges, 'top', 'bottom'), cols: indices(sel.ranges, 'left', 'right') };
 }
 
 export function selectedCellCount(sel: GridSelection | null): number {
-  const { rows, cols } = selectionShape(sel);
-  return rows.length * cols.length;
+  if (!sel) return 0;
+  if (sel.ranges.length === 1) {
+    const r = sel.ranges[0]!;
+    return (r.bottom - r.top + 1) * (r.right - r.left + 1);
+  }
+  // Between range edges every row has the same selected columns, even for overlapping rectangles.
+  const edges = [...new Set(sel.ranges.flatMap((r) => [r.top, r.bottom + 1]))].sort((a, b) => a - b);
+  let count = 0;
+  for (let i = 1; i < edges.length; i++) {
+    const top = edges[i - 1]!;
+    const height = edges[i]! - top;
+    for (const [left, right] of columnSpans(sel, top)) count += height * (right - left + 1);
+  }
+  return count;
 }

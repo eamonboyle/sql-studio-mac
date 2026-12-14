@@ -50,7 +50,10 @@ export type RecordOutcome = 'recorded' | 'disabled' | 'profile_opt_out' | 'too_l
 
 export class HistoryStore {
   private entries: HistoryEntry[] = []; // oldest first
+  private cachedFacets?: HistoryFacets;
+  private filtered?: { key: string; entries: HistoryEntry[] };
   private loaded?: Promise<void>;
+  private pendingWrite?: Promise<void>;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private dirty = false;
   private lastWrite = 0;
@@ -107,20 +110,28 @@ export class HistoryStore {
   async list(input: HistoryListInput): Promise<HistoryListResult> {
     await this.load();
     const needle = input.query?.trim().toLowerCase();
-    const matches: HistoryEntry[] = [];
-    for (let i = this.entries.length - 1; i >= 0; i--) {
-      const e = this.entries[i]!;
-      if (input.profileId && e.profileId !== input.profileId) continue;
-      if (input.database && e.database !== input.database) continue;
-      if (input.status && e.status !== input.status) continue;
-      if (needle && !e.sql.toLowerCase().includes(needle)) continue;
-      matches.push(e);
+    const { profileId, database, status } = input;
+    let matches = this.entries;
+    if (needle || profileId || database || status) {
+      const key = JSON.stringify([needle, profileId, database, status]);
+      if (this.filtered?.key !== key) {
+        const entries = this.entries.filter(
+          (e) =>
+            (!profileId || e.profileId === profileId) &&
+            (!database || e.database === database) &&
+            (!status || e.status === status) &&
+            (!needle || e.sql.toLowerCase().includes(needle)),
+        );
+        this.filtered = { key, entries };
+      }
+      matches = this.filtered.entries;
     }
-    const offset = input.offset ?? 0;
+    const end = Math.max(0, matches.length - (input.offset ?? 0));
+    this.cachedFacets ??= this.facets();
     return {
-      entries: matches.slice(offset, offset + input.limit),
+      entries: matches.slice(Math.max(0, end - input.limit), end).reverse(),
       total: matches.length,
-      facets: this.facets(),
+      facets: this.cachedFacets,
     };
   }
 
@@ -157,13 +168,24 @@ export class HistoryStore {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     await this.loaded;
-    if (!this.dirty) return;
+    if (!this.dirty) return this.pendingWrite;
     this.dirty = false;
     this.lastWrite = Date.now();
-    await this.deps.storage.writeJsonAtomic(HISTORY_FILE, { entries: this.entries }, HISTORY_VERSION);
+    const write = this.deps.storage.writeJsonAtomic(HISTORY_FILE, { entries: this.entries }, HISTORY_VERSION);
+    this.pendingWrite = write;
+    try {
+      await write;
+    } catch (error) {
+      if (this.pendingWrite === write) this.dirty = true;
+      throw error;
+    } finally {
+      if (this.pendingWrite === write) this.pendingWrite = undefined;
+    }
   }
 
   private changed(): void {
+    this.cachedFacets = undefined;
+    this.filtered = undefined;
     this.dirty = true;
     this.deps.onChange?.(this.entries.length);
     if (this.timer) return;

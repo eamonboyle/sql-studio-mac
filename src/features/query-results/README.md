@@ -39,7 +39,8 @@ active result index.
   (so a paste is unambiguous). Bit shows and copies `1`/`0`; numbers/decimals/bigint copy exactly as delivered.
 - **TSV**: tab-separated, `\n` between rows, no trailing newline; a field containing TAB, CR, LF or `"` is wrapped in
   quotes with `""` escaping (Excel rules). Copy with headers uses raw names (empty stays empty). Non-rectangular
-  (Cmd+click) selections copy the rows × columns bounding set with unselected cells empty. Copies above 20,000 cells
+  (Cmd+click) selections copy the rows × columns bounding set with unselected cells empty. The copy notice counts
+  only selected cells, including overlaps once. Copies above 20,000 cells
   are built in yielding 50k-cell slices (100k × 9 copies in ~160 ms with frames ≤ 19 ms).
 - **Line breaks / tabs in cells**: single-line cells show CR/LF/CRLF as a muted `↵` and TAB as a muted `⇥`; cells show
   at most 400 characters (`…`). The inspector and clipboard always carry the full raw value.
@@ -47,13 +48,17 @@ active result index.
   menu. Sort is **local to loaded rows** ("Sorted locally by X" in the results header with a clear button; never
   touches the database). It is an index permutation (`Uint32Array`) computed on request; while rows still stream it
   covers the rows loaded at request time and is recomputed once when the result set completes (the active cell stays on its row; the rest of the selection is dropped) — never per append.
+  At 50,000 rows or more, a local worker pulls only the selected column in chunks and returns both stable index
+  orders. The mounted grid caches the last such column (8 bytes per row for both directions). Changing columns,
+  clearing the sort or leaving the grid cancels pending work. Copy and Find use the currently displayed order.
   NULLs first ascending / last descending (SQL Server). Numeric columns and all-numeric text columns compare as
-  numbers; equal doubles fall back to an exact decimal-string comparison. Text uses a case-insensitive collator. datetimeoffset sorts by instant (UTC) like SQL Server.
+  numbers; equal doubles use exact decimal strings. Canonical SQL values of equal width and scale compare by
+  digits without reparsing. Text uses a case-insensitive collator. datetimeoffset sorts by instant (UTC) like SQL Server.
   Row numbers stay with their rows (they show the original position). Copy follows the sorted view; exports keep the server's order.
 - **Find** (Cmd+F with grid focus — Monaco owns Cmd+F in the editor; or the search button): case-insensitive substring
   on loaded values, NULL cells never match, highlights all matches, Enter/Shift+Enter step, "n of m". It filters
-  nothing. While streaming it re-runs every 5,000 rows, not per append, keeping the current match (it
-  never moves the user's selection or scroll).
+  nothing. While streaming it scans only new rows in 5,000-row steps and the remainder on completion. New matches
+  don't move the current match, selection or scroll. Changing the query or display order starts a fresh search.
 - **Widths**: from the header and the first 200 values (+1 char slack), type-based when nothing non-NULL was sampled,
   clamped to 48–480 px; users can drag to 2,000 px; double-click the edge autosizes from 200 rows at the scroll position.
 - **Column notes**: `ColumnInfo.precisionWarning` / `note` render a header icon with a tooltip. Exact values mean the

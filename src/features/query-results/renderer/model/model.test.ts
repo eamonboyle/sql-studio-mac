@@ -2,17 +2,17 @@ import { describe, expect, it } from 'vitest';
 import type { CellValue, ColumnInfo } from '@features/query-execution/contracts';
 import { buildTsv, buildTsvAsync, escapeTsvField, type TsvRequest } from './tsv';
 import { compareDecimalStrings, isDecimalString } from './decimal';
-import { nextSort, sortPermutation } from './sort';
+import { nextSort, sortBothDirections, sortPermutation } from './sort';
 import {
   addCell,
   clampSelection,
   extendSelection,
-  isRectangular,
   moveSelection,
   rowSelectionKey,
   selectAll,
   selectCell,
   selectColumns,
+  selectedCellCount,
   selectRows,
   selectionShape,
 } from './selection';
@@ -149,6 +149,22 @@ describe('sort permutation', () => {
     expect(apply(rows, sortPermutation(rows, rows.length, { col: 0, dir: 'asc' }, 'text'))[1]).toBe('9.25');
   });
 
+  it('keeps exact negative ties stable and orders different magnitudes across zero', () => {
+    const rows = [
+      ['-9007199254740992.01'],
+      ['0.00'],
+      ['-9007199254740992.02'],
+      ['-9007199254740992.01'],
+      ['-1.00'],
+      ['10.00'],
+      ['2.00'],
+    ];
+    expect([...sortPermutation(rows, rows.length, { col: 0, dir: 'asc' }, 'number')]).toEqual([2, 0, 3, 4, 1, 6, 5]);
+    expect([...sortPermutation(rows, rows.length, { col: 0, dir: 'desc' }, 'number')]).toEqual([5, 6, 1, 4, 0, 3, 2]);
+    const mixed = [['-.5'], ['-0.50'], ['0.00'], ['+0'], ['-0']];
+    expect([...sortPermutation(mixed, mixed.length, { col: 0, dir: 'asc' }, 'text')]).toEqual([0, 1, 2, 3, 4]);
+  });
+
   it('sorts text case-insensitively and only the first `count` rows', () => {
     const rows: CellValue[][] = [['b'], ['A'], ['a'], ['C'], ['0']];
     const perm = sortPermutation(rows, 4, { col: 0, dir: 'asc' }, 'text');
@@ -161,6 +177,15 @@ describe('sort permutation', () => {
     expect(nextSort({ col: 2, dir: 'asc' }, 2)).toEqual({ col: 2, dir: 'desc' });
     expect(nextSort({ col: 2, dir: 'desc' }, 2)).toBeNull();
     expect(nextSort({ col: 1, dir: 'desc' }, 2)).toEqual({ col: 2, dir: 'asc' });
+  });
+
+  it('reverses value groups without reversing ties in the background sort', () => {
+    const text = sortBothDirections(['a', null, 'B', 'A', null, 'b'], 'text');
+    expect([...text.asc]).toEqual([1, 4, 0, 3, 2, 5]);
+    expect([...text.desc]).toEqual([2, 5, 0, 3, 1, 4]);
+    const numbers = sortBothDirections(['9007199254740992.02', '9007199254740992.01', '9007199254740992.02'], 'number');
+    expect([...numbers.asc]).toEqual([1, 0, 2]);
+    expect([...numbers.desc]).toEqual([0, 2, 1]);
   });
 });
 
@@ -195,7 +220,7 @@ describe('selection model', () => {
     expect(sel.ranges).toEqual([{ top: 4, bottom: 6, left: 0, right: 4 }]);
     sel = selectRows(sel, 10, size, { additive: true });
     expect(selectionShape(sel).rows).toEqual([4, 5, 6, 10]);
-    expect(isRectangular(sel)).toBe(true);
+    expect(selectedCellCount(sel)).toBe(20);
     expect(rowSelectionKey(sel, 5)).toBe('0-4');
     expect(rowSelectionKey(sel, 7)).toBe('');
     const cols = selectColumns(null, 2, size);
@@ -206,7 +231,16 @@ describe('selection model', () => {
     let sel = addCell(selectCell({ row: 1, col: 0 }), { row: 1, col: 1 });
     sel = addCell(sel, { row: 2, col: 3 });
     expect(rowSelectionKey(sel, 1)).toBe('0-1');
-    expect(isRectangular(sel)).toBe(false);
+    expect(selectedCellCount(sel)).toBe(3);
+  });
+
+  it('copies disjoint columns in display order without duplicating overlaps', () => {
+    let sel = selectColumns(null, 4, { rows: 3, cols: 5 });
+    sel = selectColumns(sel, 1, { rows: 3, cols: 5 }, { additive: true });
+    sel = selectColumns(sel, 2, { rows: 3, cols: 5 }, { extend: true });
+    sel = selectColumns(sel, 2, { rows: 3, cols: 5 }, { additive: true });
+    expect(selectionShape(sel)).toEqual({ rows: [0, 1, 2], cols: [1, 2, 4] });
+    expect(selectedCellCount(sel)).toBe(9);
   });
 
   it('select all and clamping after the grid shrinks', () => {
@@ -285,6 +319,34 @@ describe('find in results', () => {
     const m = await findMatches({ ...req, query: 'alp' });
     expect(matchIndexFrom(m, 1, 0)).toBe(1);
     expect(matchIndexFrom(m, 2, 3)).toBe(0);
+  });
+
+  it('extends a streaming search without revisiting earlier rows, even after cancellation', async () => {
+    const matches = await findMatches({ ...req, rowCount: 1, query: 'alp' });
+    const previous = { matches, rows: 1 };
+    const visited: number[] = [];
+    const request = {
+      ...req,
+      query: 'alp',
+      rowAt: (r: number) => {
+        visited.push(r);
+        return rows[r]!;
+      },
+    };
+    const controller = new AbortController();
+    await expect(
+      findMatches(request, {
+        previous,
+        chunkCells: 3,
+        signal: controller.signal,
+        yieldFn: async () => controller.abort(),
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(matches.count).toBe(1);
+    const result = await findMatches(request, { previous });
+    expect(visited).toEqual([1, 1, 2]);
+    expect([...result.rows.slice(0, result.count)]).toEqual([0, 1, 2]);
+    expect([...result.cols.slice(0, result.count)]).toEqual([0, 1, 2]);
   });
 });
 

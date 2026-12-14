@@ -430,6 +430,17 @@ test('large results: visible preview limit, 100k-row scrolling, wide table, big 
   const copied = await clipboardText(app!);
   expect(copied.split('\n')).toHaveLength(100_000);
 
+  // Change direction before the first large sort finishes, then clear it.
+  await grid(page).evaluate((el) => {
+    el.scrollTop = 0;
+    const button = el.querySelector<HTMLButtonElement>('[data-header][data-c="0"] [data-sort]')!;
+    button.click();
+  });
+  await headers(page).first().locator('[data-sort]').click();
+  await expect(cell(page, 0, 0)).toHaveText('100000');
+  await page.getByRole('button', { name: 'Clear local sort' }).click();
+  await expect(cell(page, 0, 0)).toHaveText('1');
+
   // 1000 rows × 61 columns: horizontal and vertical virtualisation.
   await runSql(page, 'SELECT TOP 1000 * FROM dbo.WideTable ORDER BY RowId;');
   await expect(page.getByTestId('result-tab')).toHaveText(['Results (1,000 rows)']);

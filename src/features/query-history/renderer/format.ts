@@ -3,9 +3,13 @@
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+const dateFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const timestampFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
 export function relativeTime(iso: string, now: number = Date.now()): string {
-  const diff = Math.max(0, now - new Date(iso).getTime());
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return date.toString();
+  const diff = Math.max(0, now - date.getTime());
   if (diff < MINUTE) return 'just now';
   if (diff < HOUR) return `${Math.floor(diff / MINUTE)} min ago`;
   if (diff < DAY) {
@@ -16,11 +20,12 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
     const d = Math.floor(diff / DAY);
     return d === 1 ? 'yesterday' : `${d} days ago`;
   }
-  return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  return dateFormat.format(date);
 }
 
 export function absoluteTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? date.toString() : timestampFormat.format(date);
 }
 
 const clip = (t: string) => (t.length > 300 ? t.slice(0, 300) : t);
@@ -32,7 +37,7 @@ const clip = (t: string) => (t.length > 300 ? t.slice(0, 300) : t);
 export function firstLine(sql: string): string {
   let fallback = '';
   let inBlock = false;
-  for (const line of sql.split(/\r?\n/)) {
+  for (const [line] of sql.matchAll(/[^\r\n]+/g)) {
     let t = line.trim();
     if (!t) continue;
     if (inBlock) {

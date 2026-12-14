@@ -36,12 +36,15 @@ Owns Monaco, query tabs, the query toolbar, formatting, autocomplete and SQL fil
   `keyword.batch`). `monaco.ts` registers it and derives dark/light themes from tokens.css (rainbow brackets off).
 - `renderer/formatting.ts` — sql-formatter `transactsql`, settings.formatting (keyword case, indent, tabs), each GO batch
   formatted separately; GO lines and comment-only batches kept verbatim. Selection or whole document, one undo step.
+  A local worker runs the parser on demand and stays warm for 30 seconds. Editing, switching tabs or formatting
+  again cancels pending work; only the original, unchanged model can receive the edit.
 - `renderer/completion.ts` (pure, tested) + `completionProvider.ts` — keywords/functions/types always; databases,
   schemas, tables, views, procedures, functions, synonyms from `explorer:completionItems`; columns after `alias.`,
   `table.` or `schema.table.` when the alias resolves to exactly one FROM/JOIN/UPDATE/INTO/APPLY reference in the
   current statement (`explorer:columns`). `metadataCache.ts` fetches once per profile+database (prefetched when a tab's
   context is set/activated), remembers failures for 30 s, drops a profile's cache on disconnect. Never connects; no
-  suggestions inside comments/strings.
+  suggestions inside comments/strings. Qualifiers are matched backwards from the cursor within the existing
+  context window. A late metadata response cannot refill an invalidated cache entry.
 - `renderer/persistence.ts` — workspace.json `tabs` section: metadata always; SQL text only with
   `settings.restoreUnsavedText` (and only for untitled/dirty tabs, ≤ 2 M chars); turning the setting off rewrites the
   file without text immediately. Restore re-reads files (skipped if gone, unless their unsaved text was kept) and

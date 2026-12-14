@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firstLine, relativeTime } from './format';
+import { absoluteTime, firstLine, relativeTime } from './format';
 
 const NOW = Date.parse('2026-06-10T12:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -16,6 +16,12 @@ describe('history formatting', () => {
 
   it('takes the first non-blank line', () => {
     expect(firstLine('\n  \n  select 1\nfrom x')).toBe('select 1');
+    expect(firstLine('\r\n-- heading\r/* note */\rSELECT 2\rFROM x')).toBe('SELECT 2');
+  });
+
+  it('keeps a history row readable when a stored timestamp is invalid', () => {
+    expect(relativeTime('invalid', NOW)).toBe('Invalid Date');
+    expect(absoluteTime('invalid')).toBe('Invalid Date');
   });
 
   it('titles a batch by its first code line, not its leading comments', () => {

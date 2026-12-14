@@ -293,6 +293,13 @@ test('highlights T-SQL, formats, toggles comments and screenshots both themes', 
   await page.keyboard.press('Meta+Z');
   await expect.poll(() => editorText(page)).toBe('select a,b from dbo.t where x=1\nGO\nselect 2');
 
+  await page.keyboard.press('Meta+ArrowDown');
+  await page.keyboard.press('Meta+Shift+ArrowLeft');
+  await page.keyboard.press('Meta+Shift+F');
+  await expect.poll(() => editorText(page)).toBe('select a,b from dbo.t where x=1\nGO\nSELECT\n    2');
+  await page.keyboard.press('Meta+Z');
+  await expect.poll(() => editorText(page)).toBe('select a,b from dbo.t where x=1\nGO\nselect 2');
+
   // Keybinding ownership while the editor is focused (ADR 0005): keys Monaco handles call
   // preventDefault, so the native menu accelerator does NOT fire as well; app-level keys must stay
   // unhandled so the menu receives them. (Playwright keys reach only the renderer, never the menu.)

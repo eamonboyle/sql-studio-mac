@@ -54,16 +54,15 @@ export function prefetchCompletion(profileId: string | undefined, database: stri
   if (database) void getCompletionItems(profileId, database);
 }
 
-function keywordCase(word: string): string {
-  return useSettingsStore.getState().settings.formatting.keywordCase === 'lower' ? word.toLowerCase() : word;
-}
-
 type Suggestion = monaco.languages.CompletionItem;
 
+const WORDS = [...new Set([...TSQL_KEYWORDS, ...TSQL_EXTRA_KEYWORDS, ...TSQL_TYPES])];
+
 function keywordItems(range: monaco.IRange): Suggestion[] {
-  const words = new Set([...TSQL_KEYWORDS, ...TSQL_EXTRA_KEYWORDS, ...TSQL_TYPES]);
+  const lower = useSettingsStore.getState().settings.formatting.keywordCase === 'lower';
+  const keywordCase = (word: string) => (lower ? word.toLowerCase() : word);
   return [
-    ...[...words].map((k) => ({
+    ...WORDS.map((k) => ({
       label: keywordCase(k),
       kind: Kind.Keyword,
       insertText: keywordCase(k),
@@ -89,11 +88,11 @@ const OBJECT_KINDS = [
   ['synonyms', Kind.Reference, 'Synonym'],
 ] as const;
 
-function objectItems(items: CompletionItems, range: monaco.IRange, schema?: string): Suggestion[] {
-  const out: Suggestion[] = [];
+function addObjectItems(out: Suggestion[], items: CompletionItems, range: monaco.IRange, schema?: string): void {
+  const filter = schema?.toLowerCase();
   for (const [key, kind, label] of OBJECT_KINDS) {
     for (const obj of items[key] as CompletionObject[]) {
-      if (schema && obj.schema.toLowerCase() !== schema.toLowerCase()) continue;
+      if (filter && obj.schema.toLowerCase() !== filter) continue;
       const qualified =
         schema || obj.schema.toLowerCase() === 'dbo'
           ? identifier(obj.name)
@@ -108,7 +107,6 @@ function objectItems(items: CompletionItems, range: monaco.IRange, schema?: stri
       });
     }
   }
-  return out;
 }
 
 async function columnItems(
@@ -163,7 +161,7 @@ async function provide(model: monaco.editor.ITextModel, position: monaco.Positio
   if (endsInsideCommentOrString(text.slice(0, cursor))) return [];
 
   const ctx = contextFor(model);
-  const lineBefore = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
+  const lineBefore = text.slice(Math.max(0, cursor - position.column + 1), cursor);
   const parts = qualifierBeforeCursor(lineBefore);
   const items = ctx?.database ? await getCompletionItems(ctx.profileId, ctx.database) : null;
 
@@ -177,16 +175,15 @@ async function provide(model: monaco.editor.ITextModel, position: monaco.Positio
       statement,
       range,
     );
-    const schemaObjects =
-      parts.length === 1 && items?.schemas.some((s) => s.toLowerCase() === parts[0]!.toLowerCase())
-        ? objectItems(items, range, parts[0])
-        : [];
-    return [...columns, ...schemaObjects];
+    if (parts.length === 1 && items?.schemas.some((s) => s.toLowerCase() === parts[0]!.toLowerCase())) {
+      addObjectItems(columns, items, range, parts[0]);
+    }
+    return columns;
   }
 
   const out = keywordItems(range);
   if (ctx && items) {
-    out.push(...objectItems(items, range));
+    addObjectItems(out, items, range);
     out.push(
       ...items.schemas.map((s) => ({
         label: { label: s, description: 'Schema' },

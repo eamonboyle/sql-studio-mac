@@ -11,7 +11,6 @@ import {
   type ExportXlsxSaved,
 } from '../contracts';
 import { writeCsv } from './csv';
-import { writeXlsx } from './xlsx';
 
 export interface StoredResultSet {
   columns: ColumnInfo[];
@@ -213,6 +212,7 @@ export class ExportService {
         'xlsx',
       );
       if (!path) return { status: 'cancelled' };
+      const { writeXlsx } = await import('./xlsx');
       const fresh = this.resultsFor(input.tabId, input.executionId);
       const chosen = indexes.map((i) => fresh[i]);
       if (chosen.some((s) => !s)) throw stale();

@@ -57,6 +57,13 @@ describe('qualifierBeforeCursor', () => {
     expect(qualifierBeforeCursor('SELECT 1.5')).toBeUndefined();
     expect(qualifierBeforeCursor('SELECT o')).toBeUndefined();
   });
+
+  it('reads only the trailing reference, including escaped identifiers and embedded dots', () => {
+    const prefix = `SELECT t.id, ${'a'.repeat(12_000)}`;
+    expect(qualifierBeforeCursor(prefix)).toBeUndefined();
+    expect(qualifierBeforeCursor(`${prefix}, [db.1]."a""b".[x]]y].na`)).toEqual(['db.1', 'a"b', 'x]y']);
+    expect(qualifierBeforeCursor(`${prefix}, #temp.`)).toEqual(['#temp']);
+  });
 });
 
 describe('identifier', () => {

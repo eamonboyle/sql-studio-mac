@@ -1,6 +1,46 @@
 # Progress
 
-_Last updated: 2026-12-05 — V1 release candidate._
+_Last updated: 2026-12-14 — performance and reliability review._
+
+## Performance and reliability review
+
+Local production builds compared with the pre-change checkout, using isolated Electron profiles and synthetic data.
+Medians are specific to these workloads, not estimates of SQL Server execution speed.
+
+| Workload | Before | After |
+|---|---:|---:|
+| Launch to ready (7 alternating launches per build) | 581 ms | 512 ms |
+| Fetch 10 more filtered history pages over IPC (200 entries/page, 100,000 entries, 7 runs) | 46.6 ms | 2.4 ms |
+| Sort 100,000 high-precision decimals (header click to next frame, 10 sorts) | 240 ms | 54 ms |
+| Sort 100,000 prices with 50 distinct values (same method) | 73 ms | 15 ms |
+
+Find now visits 100,000 rows instead of 1,050,000 across 20 completed 5,000-row updates. Large selections
+no longer require sorting every selected row index. History saves remain pending on failure and shutdown waits
+for an in-flight write. ExcelJS loads on demand.
+
+### Second pass: editor and grid responsiveness
+
+Compared the first-pass and second-pass production builds locally with fresh profiles. Frame gaps are the longest
+intervals between renderer animation frames, not the elapsed time to complete an operation.
+
+| Workload | First pass | Second pass |
+|---|---:|---:|
+| Launch to ready (median of 7 alternating launches each) | 460 ms | 422 ms |
+| First connection after launch (same runs) | 94 ms | 137 ms |
+| Autocomplete qualifier check, 12,000-character identifier (isolated, median of 7) | 66 ms | 0.01 ms |
+| Format 2,500 statements (worst frame gap across 4 commands) | 181 ms | 16 ms |
+| First local sort of 300,000 shuffled text values (worst frame gap) | 163 ms | 10 ms |
+| Reverse that sort (click to visible result) | 142 ms | 9 ms |
+
+Loading tedious on demand moves some launch time to the first connection. The bundled workers keep input
+responsive rather than making the initial operation finish sooner: the first sort took 165 → 200 ms and the
+first format took 175 → 202 ms. The grid reuses both index orders without reordering the original data.
+
+### Decisions requiring coordination
+
+`src/app/main/storage.ts` (shared app shell): release the per-file write queue on either outcome without
+creating an unhandled rejection. Clean up temporary files on serialization, write and sync failures as well
+as rename failures. No change to the persisted format or IPC contracts.
 
 ## Status
 

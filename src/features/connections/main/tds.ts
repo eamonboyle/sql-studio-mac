@@ -2,7 +2,9 @@
  * Low-level tedious helpers: open/close a connection with mapped errors, run a parameterised
  * read query and collect rows as plain objects. Main-process only.
  */
-import { Connection, Request, TYPES, type ConnectionConfiguration } from 'tedious';
+import { createRequire } from 'node:module';
+import type * as Tedious from 'tedious';
+import type { Connection, ConnectionConfiguration, Request } from 'tedious';
 import type { AppError } from '@shared/types';
 import { mapConnectError, mapRequestError, toIpcError, type ConnectErrorContext, type ServerMessage } from './errors';
 
@@ -12,6 +14,18 @@ export type Row = Record<string, unknown>;
 
 const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const CLOSE_GRACE_MS = 2_000;
+
+// Defer the driver until first use without yielding between a cancellation check and dispatch.
+const load = createRequire(import.meta.url);
+let driver: typeof Tedious | undefined;
+function tedious(): typeof Tedious {
+  return (driver ??= load('tedious'));
+}
+
+export function createRequest(...args: ConstructorParameters<typeof Request>): Request {
+  const { Request } = tedious();
+  return new Request(...args);
+}
 
 function contextFor(config: ConnectionConfiguration): ConnectErrorContext {
   const auth = config.authentication as { options?: { userName?: string } } | undefined;
@@ -34,6 +48,7 @@ export function openTediousConnection(
   onSocketError?: (err: Error) => void,
 ): Promise<Connection> {
   return new Promise((resolve, reject) => {
+    const { Connection } = tedious();
     const connection = new Connection(config);
     const serverMessages: ServerMessage[] = [];
     const onErrorMessage = (token: { number: number; state: number; class: number; message: string }) => {
@@ -75,6 +90,7 @@ export function closeTediousConnection(connection: Connection): Promise<void> {
 
 function addParams(request: Request, params: SqlParams | undefined): void {
   if (!params) return;
+  const { TYPES } = tedious();
   for (const [name, value] of Object.entries(params)) {
     if (!PARAM_NAME.test(name)) throw new Error(`Invalid parameter name: ${name}`);
     if (value === null) request.addParameter(name, TYPES.NVarChar, null);
@@ -105,7 +121,7 @@ export function queryRows<T = Row>(
 ): Promise<T[]> {
   return new Promise((resolve, reject) => {
     const rows: T[] = [];
-    const request = new Request(sql, (err) => {
+    const request = createRequest(sql, (err) => {
       if (err) reject(toIpcError(mapRequestError(err)));
       else resolve(rows);
     });
@@ -127,7 +143,7 @@ export function queryRows<T = Row>(
 /** Runs a parameterless batch (e.g. USE) without sp_executesql so session-level effects persist. */
 export function execBatch(connection: Connection, sql: string, timeoutMs?: number): Promise<void> {
   return new Promise((resolve, reject) => {
-    const request = new Request(sql, (err) => (err ? reject(toIpcError(mapRequestError(err))) : resolve()));
+    const request = createRequest(sql, (err) => (err ? reject(toIpcError(mapRequestError(err))) : resolve()));
     if (timeoutMs !== undefined) request.setTimeout(timeoutMs);
     connection.execSqlBatch(request);
   });

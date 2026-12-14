@@ -19,7 +19,9 @@ Opt-in query history: a searchable list of the SQL you ran, kept only on this Ma
 `history:clear` · event `history:changed {total}`.
 
 ## Main
-- `main/store.ts` `HistoryStore`: Electron-free (tests use a memory storage).
+- `main/store.ts` `HistoryStore`: Electron-free (tests use a memory storage). Paging reverses only the requested
+  slice. Filter choices and the last filtered list are reused until history changes. A flush waits for an
+  in-progress save; after a failed save the next flush writes the pending changes again.
 - `main/index.ts` subscribes to `onExecutionFinished` from query-execution (`QueryExecutionService.onFinished`).
 
 ## Renderer (`@features/query-history/renderer`)
@@ -29,6 +31,7 @@ Opt-in query history: a searchable list of the SQL you ran, kept only on this Ma
 - History view: debounced case-insensitive substring search, connection/database/status filters, virtualised list
   (TanStack Virtual, pages of 200), preview of the full SQL, Open in new tab (double-click / Enter; **never executes**),
   Copy SQL, Delete (Delete key), Clear all (confirmed). When history is off the panel explains it and offers Open settings.
+  Row titles read only through the first code line, including scripts with CR, LF or CRLF line endings.
 
 ## Verify
 `pnpm test` (store, formatting) · `pnpm test:integration` (`tests/integration/history.test.ts`, real server) ·

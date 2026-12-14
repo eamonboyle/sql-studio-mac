@@ -24,17 +24,14 @@ export function nextSort(current: SortState | null, col: number): SortState | nu
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'accent' });
 
-function isNumericColumn(
-  rows: readonly (readonly CellValue[])[],
-  count: number,
-  col: number,
-  kind: ColumnKind,
-): boolean {
+type ValueAt = (index: number) => CellValue;
+
+function isNumericColumn(value: ValueAt, count: number, kind: ColumnKind): boolean {
   if (kind === 'number' || kind === 'bit') return true;
   if (kind !== 'text' && kind !== 'other') return false;
   let seen = false;
   for (let i = 0; i < count; i++) {
-    const v = rows[i]![col] ?? null;
+    const v = value(i);
     if (v === null) continue;
     if (typeof v === 'number' || typeof v === 'boolean') seen = true;
     else if (isDecimalString(v)) seen = true;
@@ -51,13 +48,33 @@ export function sortPermutation(
   kind: ColumnKind,
 ): Uint32Array {
   const n = Math.min(count, rows.length);
-  const perm = new Uint32Array(n);
-  for (let i = 0; i < n; i++) perm[i] = i;
-  const dir = sort.dir === 'asc' ? 1 : -1;
-  const col = sort.col;
-  const value = (i: number): CellValue => rows[i]![col] ?? null;
+  const compare = columnComparator((i) => rows[i]![sort.col] ?? null, n, kind);
+  return indices(n).sort(sort.dir === 'asc' ? compare : (a, b) => compare(b, a));
+}
 
-  if (isNumericColumn(rows, n, col, kind)) {
+function indices(n: number): Uint32Array<ArrayBuffer> {
+  const result = new Uint32Array(n);
+  for (let i = 0; i < n; i++) result[i] = i;
+  return result;
+}
+
+/** The worker prepares both header directions with one stable sort. Reverse runs, not ties. */
+export function sortBothDirections(values: readonly CellValue[], kind: ColumnKind) {
+  const compare = columnComparator((i) => values[i]!, values.length, kind);
+  const asc = indices(values.length).sort(compare);
+  const desc = new Uint32Array(values.length);
+  let start = 0;
+  while (start < asc.length) {
+    let end = start + 1;
+    while (end < asc.length && compare(asc[start]!, asc[end]!) === 0) end++;
+    for (let i = start; i < end; i++) desc[asc.length - end + i - start] = asc[i]!;
+    start = end;
+  }
+  return { asc, desc };
+}
+
+function columnComparator(value: ValueAt, n: number, kind: ColumnKind): (a: number, b: number) => number {
+  if (isNumericColumn(value, n, kind)) {
     const keys = new Float64Array(n);
     const nulls = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
@@ -65,28 +82,25 @@ export function sortPermutation(
       if (v === null) nulls[i] = 1;
       else keys[i] = Number(v);
     }
-    perm.sort((a, b) => {
-      const na = nulls[a]!;
-      const nb = nulls[b]!;
-      let cmp: number;
-      if (na || nb) cmp = na - nb === 0 ? 0 : na ? -1 : 1;
-      else {
-        const ka = keys[a]!;
-        const kb = keys[b]!;
-        cmp = ka < kb ? -1 : ka > kb ? 1 : 0;
-        if (cmp === 0) {
-          const va = value(a);
-          const vb = value(b);
-          // Equal as doubles: decide exactly (e.g. 12345678901234567890.1 vs ...0.2).
-          if (typeof va === 'string' && typeof vb === 'string') cmp = compareDecimalStrings(va, vb);
-        }
+    return (a, b) => {
+      if (nulls[a] || nulls[b]) return nulls[b]! - nulls[a]!;
+      const ka = keys[a]!;
+      const kb = keys[b]!;
+      if (ka < kb) return -1;
+      if (ka > kb) return 1;
+
+      // Equal as doubles: compare canonical SQL digits directly at the same width and scale.
+      const va = value(a);
+      const vb = value(b);
+      if (va === vb || typeof va !== 'string' || typeof vb !== 'string') return 0;
+      if (kind === 'number' && ka !== 0 && va.length === vb.length && va.indexOf('.') === vb.indexOf('.')) {
+        return (va < vb ? -1 : 1) * (ka < 0 ? -1 : 1);
       }
-      return dir * cmp || a - b;
-    });
-    return perm;
+      return compareDecimalStrings(va, vb);
+    };
   }
 
-  const instants = kind === 'date' ? instantKeys(rows, n, col) : null;
+  const instants = kind === 'date' ? instantKeys(value, n) : null;
   const keys: (string | null)[] = instants ?? new Array<string | null>(n);
   if (!instants) {
     for (let i = 0; i < n; i++) {
@@ -95,15 +109,12 @@ export function sortPermutation(
     }
   }
   const compare = instants ? (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0) : collator.compare;
-  perm.sort((a, b) => {
+  return (a, b) => {
     const ka = keys[a] ?? null;
     const kb = keys[b] ?? null;
-    let cmp: number;
-    if (ka === null || kb === null) cmp = ka === kb ? 0 : ka === null ? -1 : 1;
-    else cmp = compare(ka, kb);
-    return dir * cmp || a - b;
-  });
-  return perm;
+    if (ka === null || kb === null) return ka === kb ? 0 : ka === null ? -1 : 1;
+    return compare(ka, kb);
+  };
 }
 
 const DATETIMEOFFSET_RE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))? ([+-])(\d{2}):(\d{2})$/;
@@ -112,11 +123,11 @@ const DATETIMEOFFSET_RE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.
  * datetimeoffset values ('YYYY-MM-DD HH:MM:SS.fffffff ±hh:mm') as sortable UTC keys, so they order by instant
  * like SQL Server; null when any value isn't one (other date/time types already sort correctly as text).
  */
-function instantKeys(rows: readonly (readonly CellValue[])[], n: number, col: number): (string | null)[] | null {
+function instantKeys(value: ValueAt, n: number): (string | null)[] | null {
   const keys: (string | null)[] = new Array<string | null>(n);
   let seen = false;
   for (let i = 0; i < n; i++) {
-    const v = rows[i]![col] ?? null;
+    const v = value(i);
     if (v === null) {
       keys[i] = null;
       continue;

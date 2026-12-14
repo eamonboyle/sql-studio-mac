@@ -15,6 +15,9 @@ Owns SQL Server connection profiles, saved credentials (safeStorage only), the c
 
 ## Main-process API (for database-explorer, query-execution, ...)
 
+`tds.ts` loads the patched tedious driver once, on the first connection or test rather than at app startup.
+Request construction stays synchronous so cancellation checks and batch dispatch cannot be separated by a module load.
+
 ```ts
 import { getConnectionManager } from '@features/connections/main';
 const cm = getConnectionManager(); // available once registerConnectionsIpc ran (it runs before your registrar)

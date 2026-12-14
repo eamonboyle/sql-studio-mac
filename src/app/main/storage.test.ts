@@ -39,6 +39,21 @@ describe('json storage', () => {
     expect((await storage.readJson('a.json', { version: 1, fallback })).data).toEqual({ n: 19 });
   });
 
+  it('reports a failed write only to its caller and allows a subsequent write', async () => {
+    await writeFile(join(dir, 'blocked'), 'not a directory');
+    await expect(storage.writeJsonAtomic('blocked/a.json', {}, 1)).rejects.toThrow();
+    await rm(join(dir, 'blocked'));
+    await storage.writeJsonAtomic('blocked/a.json', { n: 2 }, 1);
+    expect((await storage.readJson('blocked/a.json', { version: 1, fallback })).data).toEqual({ n: 2 });
+  });
+
+  it('cleans up a failed serialization without replacing the last saved file', async () => {
+    await storage.writeJsonAtomic('a.json', { n: 1 }, 1);
+    await expect(storage.writeJsonAtomic('a.json', { n: 2n }, 1)).rejects.toThrow(TypeError);
+    expect(await readdir(dir)).toEqual(['a.json']);
+    expect((await storage.readJson('a.json', { version: 1, fallback })).data).toEqual({ n: 1 });
+  });
+
   it('moves corrupt files aside and falls back', async () => {
     await writeFile(join(dir, 'a.json'), '{"version":1,"data":');
     const r = await storage.readJson('a.json', { version: 1, fallback });

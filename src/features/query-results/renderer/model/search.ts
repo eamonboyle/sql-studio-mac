@@ -41,16 +41,24 @@ export interface SearchRequest {
 
 export async function findMatches(
   req: SearchRequest,
-  options: { chunkCells?: number; signal?: AbortSignal; yieldFn?: () => Promise<void> } = {},
+  options: {
+    chunkCells?: number;
+    signal?: AbortSignal;
+    yieldFn?: () => Promise<void>;
+    /** Completed prefix of this same query and display order. Only append beyond its published count. */
+    previous?: { rows: number; matches: SearchMatches };
+  } = {},
 ): Promise<SearchMatches> {
   const q = normalizeQuery(req.query);
   if (!q || req.rowCount === 0 || req.colCount === 0) return NO_MATCHES;
+  const previous = options.previous;
+  if (previous?.matches.capped || previous?.rows === req.rowCount) return previous.matches;
   const chunkRows = Math.max(1, Math.floor((options.chunkCells ?? 100_000) / req.colCount));
   const yieldFn = options.yieldFn ?? (() => new Promise<void>((r) => setTimeout(r, 0)));
-  let rows = new Uint32Array(1024);
-  let cols = new Uint32Array(1024);
-  let count = 0;
-  for (let start = 0; start < req.rowCount; start += chunkRows) {
+  let rows = previous?.matches.rows.length ? previous.matches.rows : new Uint32Array(1024);
+  let cols = previous?.matches.cols.length ? previous.matches.cols : new Uint32Array(1024);
+  let count = previous?.matches.count ?? 0;
+  for (let start = previous?.rows ?? 0; start < req.rowCount; start += chunkRows) {
     if (options.signal?.aborted) throw new DOMException('Search cancelled', 'AbortError');
     const end = Math.min(req.rowCount, start + chunkRows);
     for (let r = start; r < end; r++) {

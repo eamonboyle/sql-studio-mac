@@ -36,19 +36,20 @@ import {
   addCell,
   extendSelection,
   isCellSelected,
-  isRectangular,
   moveSelection,
+  range,
   rowSelectionKey,
   selectAll,
   selectCell,
   selectColumns,
+  selectedCellCount,
   selectRows,
   selectionShape,
   type CellPos,
   type GridSelection,
   type MoveKey,
 } from '../model/selection';
-import { nextSort, sortPermutation, type SortState } from '../model/sort';
+import { nextSort, type SortState } from '../model/sort';
 import { buildTsv, buildTsvAsync, type TsvRequest } from '../model/tsv';
 import { findMatches, matchIndexFrom, NO_MATCHES, normalizeQuery, type SearchMatches } from '../model/search';
 import { estimateColumnWidth, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, WIDTH_SAMPLE_ROWS } from '../model/widths';
@@ -57,6 +58,7 @@ import type { GridUiState } from '../resultsStore';
 import { writeClipboardText } from '../clipboard';
 import { gridTextMeasure } from './measure';
 import { GridRow } from './GridRow';
+import { useGridSort } from './useGridSort';
 import { ValueInspector, type InspectTarget } from './ValueInspector';
 
 const features = tableFeatures({ columnSizingFeature, columnResizingFeature });
@@ -74,7 +76,7 @@ const ROW_HEIGHT: Record<GridDensity, number> = { compact: 22, comfortable: 26 }
 const HEADER_HEIGHT: Record<GridDensity, number> = { compact: 26, comfortable: 28 };
 /** Copies above this many cells are built in yielding chunks. */
 const LARGE_COPY_CELLS = 20_000;
-/** While rows stream in, find re-runs in steps of this many rows (not on every append). */
+/** While rows stream in, extend find in steps of this many rows (not on every append). */
 const SEARCH_STEP_ROWS = 5000;
 
 export type CopyMode = 'selection' | 'selectionWithHeaders' | 'rows' | 'rowsWithHeaders' | 'all' | 'allWithHeaders';
@@ -106,6 +108,7 @@ export interface ResultsGridProps {
   /** Find query ('' when the find bar is closed). */
   findQuery: string;
   onFindStatus?: (status: FindStatus) => void;
+  onSortingChange?: (sorting: boolean) => void;
   /** Cmd+F inside the grid. */
   onRequestFind?: () => void;
   /** Short feedback ("Copied 12 cells"). */
@@ -122,8 +125,6 @@ interface DragState {
   raf: number;
   last: string;
 }
-
-const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 
 function targetOf(
   el: EventTarget | null,
@@ -232,10 +233,16 @@ export function ResultsGrid(props: ResultsGridProps) {
   const sort = ui.sort && ui.sort.col < colCount ? ui.sort : null;
   // While streaming, the sort covers the rows loaded when it was requested; once done, all rows.
   const permCount = sort ? (done ? rowCount : Math.min(sortBase, rowCount)) : 0;
-  const perm = useMemo(
-    () => (sort ? sortPermutation(rows, permCount, sort, kinds[sort.col] ?? 'other') : null),
-    [rows, permCount, sort, kinds],
-  );
+  const { perm, pending } = useGridSort(rows, permCount, sortBase, sort, (sort && kinds[sort.col]) ?? 'other', () => {
+    onUiChange({ sort: null });
+    onNotify?.('Could not sort the loaded rows');
+  });
+  const { onSortingChange } = props;
+  useLayoutEffect(() => {
+    if (!pending) return;
+    onSortingChange?.(true);
+    return () => onSortingChange?.(false);
+  }, [pending, onSortingChange]);
   const dataIndex = useCallback((r: number) => (perm && r < perm.length ? perm[r]! : r), [perm]);
   const rowAt = useCallback((r: number): GridRowData => rows[dataIndex(r)] ?? EMPTY_ROW, [rows, dataIndex]);
   const setSort = (next: SortState | null) => {
@@ -309,31 +316,27 @@ export function ResultsGrid(props: ResultsGridProps) {
   // ---- find -----------------------------------------------------------------------------------
   const query = normalizeQuery(props.findQuery);
   const searchRows = done ? rowCount : rowCount - (rowCount % SEARCH_STEP_ROWS);
+  const search = useMemo(() => ({ query, rowAt, colCount }), [query, rowAt, colCount]);
+  const [readySearch, setReadySearch] = useState<typeof search | null>(null);
   const [found, setFound] = useState<{
-    query: string;
+    search: typeof search;
     rows: number;
-    perm: Uint32Array | null;
     matches: SearchMatches;
   } | null>(null);
   const [cursor, setCursor] = useState<{ matches: SearchMatches; index: number } | null>(null);
-  const fresh = found !== null && found.query === query && found.perm === perm;
-  const matches = query && fresh ? found.matches : NO_MATCHES;
+  const previous = found?.search === search && found.rows <= searchRows ? found : undefined;
+  const matches = previous?.matches ?? NO_MATCHES;
   const current = cursor && cursor.matches === matches ? cursor.index : -1;
-  const searching = query !== '' && (!fresh || found.rows !== searchRows);
+  const searching = query !== '' && previous?.rows !== searchRows;
   const selectionRef = useRef(selection);
   useEffect(() => {
     selectionRef.current = selection;
   }, [selection]);
 
-  /** Query/permutation of the last search, and the current match's cell (see the progressive re-search below). */
-  const lastSearch = useRef<{ query: string; perm: Uint32Array | null } | null>(null);
-  const cursorPos = useRef<CellPos | null>(null);
-
   const goToMatch = useCallback(
     (m: SearchMatches, index: number) => {
       if (index < 0 || index >= m.count) return;
       const pos = { row: m.rows[index]!, col: m.cols[index]! };
-      cursorPos.current = pos;
       setCursor({ matches: m, index });
       setSelection(selectCell(pos));
       scrollToCell(pos);
@@ -342,35 +345,32 @@ export function ResultsGrid(props: ResultsGridProps) {
   );
 
   useEffect(() => {
-    if (!query) {
-      lastSearch.current = null;
-      return;
-    }
+    // Debounce typing, not incoming rows: a continuous stream must not postpone the first search.
+    if (!search.query) return;
+    const timer = setTimeout(() => setReadySearch(search), 120);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    if (readySearch !== search || !searching) return;
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      findMatches({ rowAt, rowCount: searchRows, colCount, query }, { signal: controller.signal })
-        .then((m) => {
-          setFound({ query, rows: searchRows, perm, matches: m });
-          // Streaming re-search over more rows: keep the current match (and the user's selection and scroll).
-          const progressive = lastSearch.current?.query === query && lastSearch.current.perm === perm;
-          lastSearch.current = { query, perm };
-          const pos = cursorPos.current;
-          if (progressive && pos) {
-            const i = matchIndexFrom(m, pos.row, pos.col);
-            if (i >= 0 && m.rows[i] === pos.row && m.cols[i] === pos.col) setCursor({ matches: m, index: i });
-            return;
-          }
-          cursorPos.current = null;
-          const anchor = selectionRef.current?.anchor ?? { row: 0, col: 0 };
-          goToMatch(m, matchIndexFrom(m, anchor.row, anchor.col));
-        })
-        .catch(() => undefined);
-    }, 120);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [query, searchRows, perm, rowAt, colCount, goToMatch]);
+    findMatches({ ...search, rowCount: searchRows }, { signal: controller.signal, previous })
+      .then((m) => {
+        if (controller.signal.aborted) return;
+        setFound({ search, rows: searchRows, matches: m });
+        // Appending matches never changes the index of the current match or the user's selection.
+        if (previous?.matches.count) {
+          setCursor((c) => c && { matches: m, index: c.index });
+          return;
+        }
+        const anchor = selectionRef.current?.anchor ?? { row: 0, col: 0 };
+        goToMatch(m, matchIndexFrom(m, anchor.row, anchor.col));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) onNotify?.('Could not search the loaded rows');
+      });
+    return () => controller.abort();
+  }, [search, readySearch, searching, searchRows, previous, goToMatch, onNotify]);
 
   useEffect(() => {
     onFindStatus?.({ count: matches.count, current, capped: matches.capped, searching });
@@ -394,20 +394,22 @@ export function ResultsGrid(props: ResultsGridProps) {
     async (mode: CopyMode) => {
       if (colCount === 0) return;
       const headersToo = mode.endsWith('WithHeaders');
-      const allCols = range(colCount);
       let rowList: ArrayLike<number>;
-      let cols = allCols;
+      let cols: number[];
+      let selected: number | undefined;
       let isIncluded: TsvRequest['isIncluded'];
       if (mode === 'all' || mode === 'allWithHeaders') {
-        rowList = Uint32Array.from({ length: rowCount }, (_, i) => i);
+        rowList = range(rowCount);
+        cols = range(colCount);
       } else {
         if (!selection) return;
         const shape = selectionShape(selection);
         rowList = shape.rows;
         if (mode === 'selection' || mode === 'selectionWithHeaders') {
           cols = shape.cols;
-          if (!isRectangular(selection)) isIncluded = (r, c) => isCellSelected(selection, r, c);
-        }
+          selected = selectedCellCount(selection);
+          if (selected !== rowList.length * cols.length) isIncluded = (r, c) => isCellSelected(selection, r, c);
+        } else cols = range(colCount);
       }
       const cells = rowList.length * cols.length;
       const req: TsvRequest = { columns, rowAt, rows: rowList, cols, headers: headersToo, isIncluded };
@@ -425,7 +427,7 @@ export function ResultsGrid(props: ResultsGridProps) {
         await writeClipboardText(text);
         onNotify?.(
           byRows || cells > 1
-            ? `Copied ${byRows ? plural(rowList.length, 'row') : plural(cells, 'cell')}`
+            ? `Copied ${byRows ? plural(rowList.length, 'row') : plural(selected ?? cells, 'cell')}`
             : 'Copied cell',
         );
       } catch {
@@ -442,10 +444,7 @@ export function ResultsGrid(props: ResultsGridProps) {
       selectAll: () => setSelection(selectAll(size)),
       focus: () => scrollRef.current?.focus(),
       findStep,
-      selectedCellCount: () => {
-        const shape = selectionShape(selection);
-        return shape.rows.length * shape.cols.length;
-      },
+      selectedCellCount: () => selectedCellCount(selection),
     }),
     [copy, size, findStep, selection],
   );
@@ -620,7 +619,8 @@ export function ResultsGrid(props: ResultsGridProps) {
     }
     return set;
   }, [selection, rowCount]);
-  const sortedLabel = sort ? `Sorted locally (${sort.dir === 'asc' ? 'ascending' : 'descending'})` : '';
+  const sortAction = pending ? 'Sorting' : 'Sorted';
+  const sortedLabel = sort ? `${sortAction} locally (${sort.dir === 'asc' ? 'ascending' : 'descending'})` : '';
   const anchorRow = selection?.anchor.row ?? -1;
   const matchRow = current >= 0 ? matches.rows[current]! : -1;
   const matchCol = current >= 0 ? matches.cols[current]! : -1;
@@ -637,6 +637,7 @@ export function ResultsGrid(props: ResultsGridProps) {
             aria-rowcount={rowCount + 1}
             aria-colcount={colCount + 1}
             aria-multiselectable
+            aria-busy={pending}
             tabIndex={0}
             data-testid="results-grid"
             data-rows={rowCount}
@@ -669,6 +670,7 @@ export function ResultsGrid(props: ResultsGridProps) {
                   if (!header || !column) return null;
                   const label = headerLabel(column);
                   const sorted = sort?.col === item.index ? sort.dir : null;
+                  const applied = pending ? null : sorted;
                   const numeric = isNumericCell(kinds[item.index] ?? 'other', null);
                   const warning = column.precisionWarning === true;
                   return (
@@ -676,7 +678,7 @@ export function ResultsGrid(props: ResultsGridProps) {
                       key={item.index}
                       role="columnheader"
                       aria-colindex={item.index + 2}
-                      aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}
+                      aria-sort={applied === 'asc' ? 'ascending' : applied === 'desc' ? 'descending' : undefined}
                       data-header=""
                       data-c={item.index}
                       title={`${label.text}\n${formatColumnType(column)}, column ${item.index + 1}${column.note ? `\n${column.note}` : ''}`}
@@ -725,9 +727,9 @@ export function ResultsGrid(props: ResultsGridProps) {
                         data-sort=""
                         aria-label={
                           sorted === 'asc'
-                            ? `Sorted ascending by ${label.text}. Sort descending`
+                            ? `${sortAction} ascending by ${label.text}. Sort descending`
                             : sorted === 'desc'
-                              ? `Sorted descending by ${label.text}. Clear sort`
+                              ? `${sortAction} descending by ${label.text}. Clear sort`
                               : `Sort by ${label.text}`
                         }
                         title={sorted ? `${sortedLabel}. Click to change.` : 'Sort loaded rows locally'}

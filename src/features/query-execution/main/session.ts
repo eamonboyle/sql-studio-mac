@@ -7,7 +7,8 @@
  * user-initiated execution. Never logs SQL text or values.
  */
 import { randomUUID } from 'node:crypto';
-import { Request, type Connection } from 'tedious';
+import type { Request, Connection } from 'tedious';
+import { createRequest } from '@features/connections/main/tds';
 import { IpcError } from '@shared/ipc/errors';
 import type { SqlBatch } from '@shared/sql/batches';
 import type { AppError } from '@shared/types';
@@ -92,7 +93,7 @@ interface ProbeResult {
 function probe(connection: Connection): Promise<ProbeResult> {
   return new Promise((resolve, reject) => {
     let result: ProbeResult | undefined;
-    const request = new Request('SELECT @@SPID, DB_NAME(), @@TRANCOUNT', (err) => {
+    const request = createRequest('SELECT @@SPID, DB_NAME(), @@TRANCOUNT', (err) => {
       if (err) reject(err);
       else if (result) resolve(result);
       else reject(new Error('probe returned no row'));
@@ -112,7 +113,7 @@ function probe(connection: Connection): Promise<ProbeResult> {
 /** Runs a session-level batch we author (USE) and rejects with the server's error. */
 function execSessionBatch(connection: Connection, sql: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const request = new Request(sql, (err) => (err ? reject(err) : resolve()));
+    const request = createRequest(sql, (err) => (err ? reject(err) : resolve()));
     request.setTimeout(PROBE_TIMEOUT_MS);
     connection.execSqlBatch(request);
   });
@@ -602,7 +603,7 @@ export class Execution {
       return Promise.resolve('lost');
     }
     return new Promise<BatchOutcome>((resolve) => {
-      const request = new Request(batch.text, (err) => {
+      const request = createRequest(batch.text, (err) => {
         this.stream.endResultSet();
         this.stream.attachFlowControl(undefined);
         this.request = undefined;

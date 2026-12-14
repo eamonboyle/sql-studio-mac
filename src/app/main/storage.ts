@@ -55,9 +55,10 @@ export function createJsonStorage(
     const previous = queues.get(path) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(task);
     queues.set(path, next);
-    void next.finally(() => {
+    const release = () => {
       if (queues.get(path) === next) queues.delete(path);
-    });
+    };
+    void next.then(release, release);
     return next;
   };
 
@@ -123,12 +124,12 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   const handle = await open(tmp, 'w', 0o600);
   try {
-    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
+    try {
+      await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await rename(tmp, path);
   } catch (err) {
     await rm(tmp, { force: true });

@@ -1,6 +1,7 @@
 # exports
 
-Owns CSV and XLSX export of result sets (ExcelJS streaming writer in main).
+Owns CSV and XLSX export of result sets. Main loads the ExcelJS streaming writer only after the user chooses
+an XLSX destination, so startup, CSV exports and cancelled dialogs don't load ExcelJS.
 
 - `contracts.ts` — `exports:csv {exportId, tabId, executionId, tabTitle?, resultIndex, options}`, `exports:xlsx {…, resultIndexes | 'all'}`,
   `exports:cancel {exportId}`, `exports:reveal {path}`, event `exports:progress {exportId, rowsWritten, totalRows}`.

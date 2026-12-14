@@ -155,6 +155,19 @@ describe('ResultsGrid', () => {
     expect(clipboard.at(-1)).toBe('3\t4\t"a\tb"\t"line1\nline2"');
   });
 
+  it('leaves gaps in a sparse copy but only counts the selected cells', async () => {
+    const onNotify = vi.fn();
+    render(grid(resultSet(columns, rows), { onNotify }));
+    mouse(cell(0, 0), 'mousedown');
+    mouse(window, 'mouseup');
+    mouse(cell(1, 1), 'mousedown', { metaKey: true });
+    mouse(window, 'mouseup');
+    key(q('[data-testid="results-grid"]'), 'c', { metaKey: true });
+    await flush();
+    expect(clipboard.at(-1)).toBe('1\t\n\t4');
+    expect(onNotify).toHaveBeenLastCalledWith('Copied 2 cells');
+  });
+
   it('sorts loaded rows locally from the header without touching the data, keeping row numbers', () => {
     const data: CellValue[][] = [['10.5'], [null], ['9.25'], ['-1']];
     let ui = EMPTY_GRID_UI;
@@ -205,21 +218,29 @@ describe('ResultsGrid', () => {
     expect(clipboard.at(-1)).toBe('20');
   });
 
-  it('a streaming re-search keeps the cell the user selected (find stays on its match)', async () => {
+  it('extends Find during streaming without moving the current match or user selection', async () => {
     const data: CellValue[][] = Array.from({ length: 5000 }, (_, i) => [i === 0 || i === 4000 ? 'hit' : 'x', i]);
     const cols2 = [col(0, 'a', 'nvarchar'), col(1, 'b', 'int')];
     const rs = resultSet(cols2, data, { done: false });
     const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
-    render(grid(rs, { findQuery: 'hit' }));
+    const onFindStatus = vi.fn();
+    render(grid(rs, { findQuery: 'hit', onFindStatus }));
     await wait(250);
     expect(qa('[aria-selected="true"]').map((c) => `${c.dataset.r},${c.dataset.c}`)).toEqual(['0,0']);
     mouse(cell(2, 1), 'mousedown');
     mouse(window, 'mouseup');
-    // 5,000 more rows stream in: find re-runs over 10,000 rows.
-    for (let i = 5000; i < 10_000; i++) data.push(['x', i]);
-    render(grid({ ...rs, version: 2 }, { findQuery: 'hit' }));
-    await wait(250);
+    for (let i = 5000; i < 10_000; i++) data.push([i === 6000 ? 'hit' : 'x', i]);
+    render(grid({ ...rs, version: 2 }, { findQuery: 'hit', onFindStatus }));
+    await flush();
+    expect(onFindStatus).toHaveBeenLastCalledWith(expect.objectContaining({ count: 3, current: 0, searching: false }));
     expect(qa('[aria-selected="true"]').map((c) => `${c.dataset.r},${c.dataset.c}`)).toEqual(['2,1']);
+    data.push(['hit', 10_000]);
+    render(grid({ ...rs, done: true, version: 3 }, { findQuery: 'hit', onFindStatus }));
+    await flush();
+    expect(onFindStatus).toHaveBeenLastCalledWith(expect.objectContaining({ count: 4, current: 0, searching: false }));
+    render(grid({ ...rs, done: true, version: 3 }, { findQuery: '10000', onFindStatus }));
+    await wait(250);
+    expect(onFindStatus).toHaveBeenLastCalledWith(expect.objectContaining({ count: 1, current: 0 }));
   });
 
   it('finds within loaded rows and reports "n of m"', async () => {
